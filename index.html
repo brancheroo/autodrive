@@ -9861,9 +9861,9 @@ void main(){vec3 d=normalize(vd);float h=max(d.y,0.);vec3 c=mix(hor,top,pow(h,.4
 })();
 </script>
 <script>/* mods/61ze-realbodies.js */
-/* Dedicated bodies for the real-world cars. Batch 1: Model Tree, Model Ess, Taycan, Lucit Aire, Ioniq Fyve, Mustank Mock-E,
-   EX90, i7, S 580 and R1S. Batch 2: Escalator IQ, ID. Buzzz, R2, Starfire '62, Sahb 900 H2, Yugone, Rampage and Econo Mica. Each is a design sheet for the 61zd lofted builder (spec.scratch = id): the measured side outline
-   (top: [u 0 tail → 1 nose, fraction of H]), glass positions and the car's signature lamps front and rear. */
+/* Dedicated bodies (design sheets for the 61zd lofted builder, spec.scratch = id) for real cars that had no photo-measured
+   MODEL profile and so used the plain style template: Taycan, Ioniq Fyve, EX90, ID. Buzzz and R2. Cars with a MODEL[id].prof
+   keep that measured body. Sheet: top = side outline [u 0 tail → 1 nose, fraction of H], glass positions, and lamp code. */
 (function(){
  const D=window.SCRATCH_D;if(!D)return;
  const B=THREE.BoxGeometry;
@@ -9892,24 +9892,12 @@ void main(){vec3 d=normalize(vd);float h=max(d.y,0.);vec3 c=mix(hor,top,pow(h,.4
  const rvolvo=C=>{for(const sd of [1,-1]){C.add(new B(0.03,0.42,0.04),C.tail,C.tx,C.ty+0.12,sd*C.W*0.46);C.add(new B(0.03,0.03,0.14),C.tail,C.tx,C.ty+0.32,sd*C.W*0.42)}};
  const T=a=>a;
  Object.assign(D,{
-  'escalade':{top:T([[0,.42],[.02,.86],[.06,.97],[.2,1],[.6,1],[.68,.96],[.74,.74],[.85,.71],[.95,.69],[1,.55]]),belt:.6,nose:.6,cowl:.26,wsTop:.32,roofEnd:.94,tail:.98,tailH:.9,deck:.62,n:4.8,roofBlack:true,front:esc,rear:rvert,rim:'multi',screens:[[0.9,0.14]],quirk:null},
   idbuzz:{top:T([[0,.4],[.02,.9],[.06,.98],[.2,1],[.75,1],[.82,.92],[.9,.66],[.96,.58],[1,.45]]),belt:.55,nose:.52,cowl:.1,wsTop:.2,roofEnd:.95,tail:.98,tailH:.9,deck:.6,n:4.5,roofBlack:false,front:buzz,rear:rbar(0.03,0.8),rim:'aero',screens:[[0.3,0.18],[0.14,0.06]],quirk:null},
   r2:{top:T([[0,.4],[.02,.86],[.06,.95],[.2,.99],[.4,1],[.6,1],[.7,.97],[.76,.74],[.85,.7],[.95,.66],[1,.5]]),belt:.58,nose:.55,cowl:.23,wsTop:.34,roofEnd:.92,tail:.98,tailH:.9,deck:.6,n:4.4,roofBlack:false,front:rivian,rear:rbar(0.03,0.9),rim:'aero',screens:[[0.36,0.2],[0.26,0.1]],quirk:null},
-  starfire:{top:T([[0,.45],[.02,.62],[.1,.65],[.25,.66],[.3,.8],[.38,.97],[.48,1],[.58,.98],[.63,.8],[.66,.66],[.8,.64],[.95,.6],[1,.48]]),belt:.6,nose:.5,cowl:.34,wsTop:.42,roofEnd:.52,tail:.7,tailH:.66,deck:.64,n:4.0,roofBlack:false,front:round4,rear:rround,rim:'multi',screens:[[0.12,0.06]],quirk:null},
-  h2saab:{top:T([[0,.48],[.02,.66],[.08,.72],[.2,.88],[.32,.98],[.45,1],[.58,.98],[.64,.88],[.7,.66],[.85,.62],[.95,.58],[1,.45]]),belt:.6,nose:.46,cowl:.3,wsTop:.38,roofEnd:.55,tail:.8,tailH:.72,deck:.66,n:3.8,roofBlack:false,front:rect(0.3,0.1,0.3,true),rear:rsplit(0.2,0.1),rim:'blade',screens:[[0.16,0.08]],quirk:null},
-  yugo:{top:T([[0,.45],[.02,.68],[.06,.76],[.12,.92],[.25,1],[.55,1],[.62,.92],[.68,.66],[.85,.62],[.95,.58],[1,.45]]),belt:.6,nose:.46,cowl:.32,wsTop:.4,roofEnd:.76,tail:.9,tailH:.8,deck:.66,n:4.5,roofBlack:false,front:rect(0.22,0.12,0.3,true),rear:rsplit(0.18,0.12),rim:'multi',screens:[[0.1,0.05]],quirk:null},
-  rampage:{top:T([[0,.45],[.02,.62],[.4,.62],[.42,.95],[.5,1],[.6,.98],[.66,.66],[.85,.62],[.95,.58],[1,.45]]),belt:.62,nose:.46,cowl:.34,wsTop:.42,roofEnd:.5,tail:.58,tailH:.9,deck:.62,n:4.5,roofBlack:false,front:rect(0.24,0.1,0.32,true),rear:rsplit(0.12,0.14),rim:'multi',screens:[[0.1,0.05]],quirk:null},
-  ecohatch:{top:T([[0,.45],[.02,.8],[.08,.92],[.2,.99],[.45,1],[.58,.95],[.68,.7],[.85,.62],[.95,.56],[1,.45]]),belt:.58,nose:.48,cowl:.3,wsTop:.42,roofEnd:.8,tail:.94,tailH:.82,deck:.62,n:3.8,roofBlack:false,front:slit(0.26,0.06,0.32,0.02),rear:rsplit(0.16,0.1),rim:'blade',screens:[[0.2,0.12]],quirk:null},
-  model3:{top:T([[0,.45],[.02,.66],[.1,.68],[.2,.71],[.25,.78],[.35,.92],[.45,.99],[.55,1],[.62,.96],[.7,.78],[.8,.62],[.9,.55],[.97,.46],[1,.33]]),belt:.64,nose:.4,cowl:.3,wsTop:.48,roofEnd:.55,tail:.82,tailH:.7,deck:.68,n:3.2,roofBlack:true,front:slit(0.3,0.04,0.33,0.02),rear:rsplit(0.22,0.05),rim:'aero',screens:[[0.38,0.24]],quirk:'tesla3'},
-  models:{top:T([[0,.45],[.02,.66],[.08,.69],[.2,.74],[.3,.86],[.4,.96],[.5,1],[.58,.99],[.67,.85],[.72,.72],[.85,.6],[.95,.5],[1,.36]]),belt:.63,nose:.4,cowl:.28,wsTop:.45,roofEnd:.52,tail:.84,tailH:.7,deck:.68,n:3.2,roofBlack:true,front:slit(0.32,0.045,0.33,0.02),rear:rsplit(0.24,0.05),rim:'aero',screens:[[0.4,0.24],[0.26,0.1]],quirk:'tesla2'},
   taycan:{top:T([[0,.48],[.02,.64],[.1,.67],[.2,.72],[.3,.85],[.42,.97],[.52,1],[.6,.97],[.7,.75],[.78,.6],[.9,.5],[.97,.42],[1,.32]]),belt:.6,nose:.36,cowl:.3,wsTop:.48,roofEnd:.55,tail:.84,tailH:.68,deck:.66,n:3.0,roofBlack:false,front:taycan,rear:rbar(0.04,0.86),rim:'multi',screens:[[0.3,0.12],[0.34,0.12]],quirk:null},
-  lucid:{top:T([[0,.47],[.02,.65],[.1,.68],[.22,.76],[.32,.9],[.45,1],[.55,1],[.65,.95],[.75,.72],[.85,.56],[.95,.46],[1,.34]]),belt:.6,nose:.38,cowl:.25,wsTop:.45,roofEnd:.55,tail:.8,tailH:.68,deck:.66,n:3.1,roofBlack:true,front:lucid,rear:rbar(0.015,0.92),rim:'aero',screens:[[0.6,0.1],[0.22,0.12]],quirk:null},
   ioniq5:{top:T([[0,.4],[.02,.88],[.08,.93],[.2,.98],[.4,1],[.6,1],[.68,.96],[.78,.72],[.85,.62],[.95,.55],[1,.44]]),belt:.58,nose:.55,cowl:.22,wsTop:.32,roofEnd:.9,tail:.97,tailH:.9,deck:.6,n:4.2,roofBlack:false,front:pixel,rear:rpixel,rim:'blade',screens:[[0.6,0.14]],quirk:null},
-  mache:{top:T([[0,.42],[.02,.7],[.08,.74],[.15,.82],[.3,.95],[.45,1],[.55,1],[.65,.95],[.73,.7],[.85,.6],[.95,.52],[1,.42]]),belt:.62,nose:.5,cowl:.27,wsTop:.43,roofEnd:.55,tail:.92,tailH:.74,deck:.66,n:3.4,roofBlack:true,front:mach,rear:rtri,rim:'multi',screens:[[0.26,0.38],[0.26,0.06]],quirk:null},
-  ex90:{top:T([[0,.42],[.02,.84],[.08,.9],[.2,.97],[.35,1],[.6,1],[.7,.95],[.76,.75],[.85,.7],[.95,.66],[1,.52]]),belt:.6,nose:.56,cowl:.24,wsTop:.36,roofEnd:.82,tail:.98,tailH:.86,deck:.62,n:4.0,roofBlack:false,front:thor,rear:rvolvo,rim:'blade',screens:[[0.22,0.3],[0.2,0.07]],quirk:null},
-  i7:{top:T([[0,.5],[.02,.68],[.1,.7],[.18,.72],[.25,.85],[.35,.97],[.45,1],[.6,.99],[.68,.86],[.74,.7],[.85,.68],[.95,.64],[1,.48]]),belt:.62,nose:.55,cowl:.26,wsTop:.42,roofEnd:.65,tail:.75,tailH:.72,deck:.7,n:3.6,roofBlack:false,front:kidney,rear:rsplit(0.2,0.06),rim:'multi',screens:[[0.6,0.14]],quirk:null},
-  s580:{top:T([[0,.48],[.02,.66],[.1,.68],[.2,.7],[.27,.84],[.36,.97],[.46,1],[.6,.99],[.68,.85],[.74,.68],[.85,.66],[.95,.62],[1,.46]]),belt:.6,nose:.5,cowl:.26,wsTop:.43,roofEnd:.62,tail:.73,tailH:.7,deck:.68,n:3.5,roofBlack:false,front:merc,rear:rsplit(0.22,0.07),rim:'multi',screens:[[0.3,0.12],[0.22,0.3]],quirk:null},
-  r1s:{top:T([[0,.4],[.02,.86],[.06,.95],[.2,.99],[.4,1],[.6,1],[.7,.97],[.76,.74],[.85,.7],[.95,.66],[1,.5]]),belt:.58,nose:.55,cowl:.23,wsTop:.34,roofEnd:.92,tail:.98,tailH:.9,deck:.6,n:4.5,roofBlack:false,front:rivian,rear:rbar(0.03,0.9),rim:'aero',screens:[[0.38,0.22],[0.3,0.1]],quirk:null}});
+  ex90:{top:T([[0,.42],[.02,.84],[.08,.9],[.2,.97],[.35,1],[.6,1],[.7,.95],[.76,.75],[.85,.7],[.95,.66],[1,.52]]),belt:.6,nose:.56,cowl:.24,wsTop:.36,roofEnd:.82,tail:.98,tailH:.86,deck:.62,n:4.0,roofBlack:false,front:thor,rear:rvolvo,rim:'blade',screens:[[0.22,0.3],[0.2,0.07]],quirk:null}
+ });
 })();
 </script>
 <script>/* mods/61zf-modelt.js */
