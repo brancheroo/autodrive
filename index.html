@@ -164,6 +164,10 @@ button:disabled{opacity:.4;cursor:not-allowed}
 <div id="load"><div class="panel" id="loadTxt">Loading…</div></div>
 
 <script>
+/* Intl.DateTimeFormat construction is slow (tens of microseconds) and several clocks ran it every frame: reuse one formatter per locale+options */
+const _DTF=new Map();function DTF(loc,o){const k=loc+JSON.stringify(o||{});let f=_DTF.get(k);if(!f){f=new Intl.DateTimeFormat(loc,o);_DTF.set(k,f)}return f}
+</script>
+<script>
 // Offline net cache: every successful API response (routing, geocoding, OSM/Overpass, elevation, stations, signs…) is kept in
 // IndexedDB, so repeating the same route — e.g. the default Embarcadero → Getty ride — needs no network pulls. Live weather is not cached.
 (()=>{const raw=window.fetch.bind(window);let dbp=null;
@@ -1272,12 +1276,12 @@ let CUR_RQ=null;
 let CUR_RQG=null;
 function roadIndex(roads){const C=8,G=new Map();for(const w of roads){if(w.tunnel||w.hts)continue;const hw=w.w/2;for(let i=0;i<w.pts.length-1;i++){const a=w.pts[i],b=w.pts[i+1],s={a,b,hw};
   const x0=Math.floor((Math.min(a[0],b[0])-hw-3)/C),x1=Math.floor((Math.max(a[0],b[0])+hw+3)/C),z0=Math.floor((Math.min(a[1],b[1])-hw-3)/C),z1=Math.floor((Math.max(a[1],b[1])+hw+3)/C);
-  for(let x=x0;x<=x1;x++)for(let z=z0;z<=z1;z++){const k=x+'_'+z;if(!G.has(k))G.set(k,[]);G.get(k).push(s)}}}
+  for(let x=x0;x<=x1;x++)for(let z=z0;z<=z1;z++){const k=x*2097152+z;let L=G.get(k);if(!L)G.set(k,L=[]);L.push(s)}}}
  // inside(x,z,m): true when a point, grown by m, overlaps any carriageway (tiny tolerance so a kerb flush with its own road passes)
- const inside=(x,z,m)=>{const L=G.get(Math.floor(x/C)+'_'+Math.floor(z/C));if(!L)return false;for(const s of L){const a=s.a,b=s.b,dx=b[0]-a[0],dz=b[1]-a[1],L2=dx*dx+dz*dz||1,t=clamp(((x-a[0])*dx+(z-a[1])*dz)/L2,0,1);if(Math.hypot(x-a[0]-dx*t,z-a[1]-dz*t)<s.hw+m-0.05)return true}return false};
+ const inside=(x,z,m)=>{const L=G.get(Math.floor(x/C)*2097152+Math.floor(z/C));if(!L)return false;for(const s of L){const a=s.a,b=s.b,dx=b[0]-a[0],dz=b[1]-a[1],L2=dx*dx+dz*dz||1,t=clamp(((x-a[0])*dx+(z-a[1])*dz)/L2,0,1),ex=x-a[0]-dx*t,ez=z-a[1]-dz*t,r=s.hw+m-0.05;if(r>0&&ex*ex+ez*ez<r*r)return true}return false};
  // clear(x,z): distance from the point to the nearest carriageway edge (Infinity if none within a grid cell)
- const clear=(x,z)=>{let c=Infinity;for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++){const L=G.get((Math.floor(x/C)+i)+'_'+(Math.floor(z/C)+j));if(L)for(const s of L){const a=s.a,b=s.b,dx=b[0]-a[0],dz=b[1]-a[1],L2=dx*dx+dz*dz||1,t=clamp(((x-a[0])*dx+(z-a[1])*dz)/L2,0,1);c=Math.min(c,Math.hypot(x-a[0]-dx*t,z-a[1]-dz*t)-s.hw)}}return c};
- const nearest=(x,z)=>{let best=null;for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++){const L=G.get((Math.floor(x/C)+i)+'_'+(Math.floor(z/C)+j));if(L)for(const s of L){const a=s.a,b=s.b,dx=b[0]-a[0],dz=b[1]-a[1],L2=dx*dx+dz*dz||1,t=clamp(((x-a[0])*dx+(z-a[1])*dz)/L2,0,1),d=Math.hypot(x-a[0]-dx*t,z-a[1]-dz*t);if(!best||d<best.d)best={d,dx,dz,hw:s.hw}}}return best};
+ const clear=(x,z)=>{let c=Infinity;const cx=Math.floor(x/C),cz=Math.floor(z/C);for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++){const L=G.get((cx+i)*2097152+cz+j);if(L)for(const s of L){const a=s.a,b=s.b,dx=b[0]-a[0],dz=b[1]-a[1],L2=dx*dx+dz*dz||1,t=clamp(((x-a[0])*dx+(z-a[1])*dz)/L2,0,1);c=Math.min(c,Math.hypot(x-a[0]-dx*t,z-a[1]-dz*t)-s.hw)}}return c};
+ const nearest=(x,z)=>{let best=null;const cx=Math.floor(x/C),cz=Math.floor(z/C);for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++){const L=G.get((cx+i)*2097152+cz+j);if(L)for(const s of L){const a=s.a,b=s.b,dx=b[0]-a[0],dz=b[1]-a[1],L2=dx*dx+dz*dz||1,t=clamp(((x-a[0])*dx+(z-a[1])*dz)/L2,0,1),d=Math.hypot(x-a[0]-dx*t,z-a[1]-dz*t);if(!best||d<best.d)best={d,dx,dz,hw:s.hw}}}return best};
  return {inside,clear,nearest}}
 // split a polyline into the runs whose offset strip (half-width m) stays clear of every carriageway
 function clipRuns(pts,off,m,Q){if(!Q||pts.length<2)return [pts];const d=densify(pts,1.5),O=offsetLine(d,off),runs=[];let cur=[];
@@ -2437,9 +2441,16 @@ function tx2lon(x,z){return x/2**z*360-180}
 function ty2lat(y,z){const n=Math.PI-2*Math.PI*y/2**z;return 180/Math.PI*Math.atan(Math.sinh(n))}
 /* ROAD CUTTINGS: the drawn road follows the route's own (smoother) elevation; where the terrain model sits higher, cut the ground down under
    the road (12 cm below it) and blend back to natural ground on a ~30° embankment so no ground ever pokes through the carriageway */
-function roadCut(x,z,y){const ch=routeRoads();let best=null;for(const c of ch){if(!c.bb||x<c.bb[0]-65||x>c.bb[1]+65||z<c.bb[2]-65||z>c.bb[3]+65)continue;const P=c.pts;
-  for(let k=0;k<P.length-1;k++){const a=P[k],b=P[k+1],dx=b[0]-a[0],dz=b[1]-a[1],L2=dx*dx+dz*dz||1,t=clamp(((x-a[0])*dx+(z-a[1])*dz)/L2,0,1),d=Math.hypot(x-a[0]-dx*t,z-a[1]-dz*t);if(!best||d<best.d)best={d,s:a[2]+(b[2]-a[2])*t,hw:c.w/2}}}
- if(!best||best.d>best.hw+62)return y;const ry=routeY(best.s,0)-0.12,flat=best.hw+3+29,cut=best.d<=flat?ry:ry+(best.d-flat)*0.58;return Math.min(y,cut)} /* the terrain sheet has a vertex only every 20 m: the flat part must reach one grid diagonal (~29 m) past the road edge, or the sheet, stretched between two embankment vertices either side of a narrower road, rose up to 2 m above the carriageway (and through the cabin floor) */
+/* grid of route chunks (cells 128 m, each chunk listed in every cell its 65 m-grown box touches, in route order): a long trip has
+   thousands of chunks and every terrain vertex tested all of them */
+function roadCutGrid(ch){const G=new Map();ch.forEach(c=>{if(!c.bb)return;const x0=Math.floor((c.bb[0]-65)/128),x1=Math.floor((c.bb[1]+65)/128),z0=Math.floor((c.bb[2]-65)/128),z1=Math.floor((c.bb[3]+65)/128);
+ for(let i=x0;i<=x1;i++)for(let j=z0;j<=z1;j++){const k=i*2097152+j;let L=G.get(k);if(!L)G.set(k,L=[]);L.push(c)}});return G}
+const RC_NONE=[];
+function roadCut(x,z,y){const all=routeRoads(),grid=all._g||(all._g=roadCutGrid(all)),ch=grid.get(Math.floor(x/128)*2097152+Math.floor(z/128))||RC_NONE;let bd2=Infinity,bs=0,bhw=0;for(const c of ch){if(!c.bb||x<c.bb[0]-65||x>c.bb[1]+65||z<c.bb[2]-65||z>c.bb[3]+65)continue;const P=c.pts;
+  for(let k=0;k<P.length-1;k++){const a=P[k],b=P[k+1],ax=a[0],az=a[1],bx=b[0],bz=b[1];
+   const ox=x<ax&&x<bx?(ax<bx?ax:bx)-x:x>ax&&x>bx?x-(ax>bx?ax:bx):0,oz=z<az&&z<bz?(az<bz?az:bz)-z:z>az&&z>bz?z-(az>bz?az:bz):0;if(ox*ox+oz*oz>=bd2)continue; /* the segment's box is already farther than the best match: skip it (this test is ~10x cheaper than the projection) */
+   const dx=bx-ax,dz=bz-az,L2=dx*dx+dz*dz||1;let t=((x-ax)*dx+(z-az)*dz)/L2;t=t<0?0:t>1?1:t;const ex=x-ax-dx*t,ez=z-az-dz*t,d2=ex*ex+ez*ez;if(d2<bd2){bd2=d2;bs=a[2]+(b[2]-a[2])*t;bhw=c.w/2}}}
+ const d=Math.sqrt(bd2);if(!(d<=bhw+62))return y;const ry=routeY(bs,0)-0.12,flat=bhw+3+29,cut=d<=flat?ry:ry+(d-flat)*0.58;return Math.min(y,cut)} /* the terrain sheet has a vertex only every 20 m: the flat part must reach one grid diagonal (~29 m) past the road edge, or the sheet, stretched between two embankment vertices either side of a narrower road, rose up to 2 m above the carriageway (and through the cabin floor) */
 function satTile(z,x,y,yLevel){const k=z+'/'+x+'/'+y;if(SAT.tiles.has(k))return k;
  const w=tx2lon(x,z),e=tx2lon(x+1,z),n=ty2lat(y,z),s=ty2lat(y+1,z);
  if(TERR.ref===null||!terrReadyLL(n,w)||!terrReadyLL(s,e)||!terrReadyLL(n,e)||!terrReadyLL(s,w))return null;
@@ -2477,7 +2488,7 @@ function grassInit(){const m=new THREE.MeshLambertMaterial({vertexColors:true,si
   sh.vertexShader='uniform float gTime;uniform float gWind;\n'+sh.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n float hgt=uv.y; vec4 ip=instanceMatrix*vec4(0.,0.,0.,1.); float ph=ip.x*0.37+ip.z*0.21; transformed.x+=hgt*hgt*(sin(gTime*2.1+ph)*0.08+0.05)*gWind; transformed.z+=hgt*hgt*cos(gTime*1.7+ph*1.3)*0.05*gWind;')};
  const im=new THREE.InstancedMesh(grassGeo(),m,60000);im.count=0;im.frustumCulled=false;im.receiveShadow=true;im.instanceColor=new THREE.InstancedBufferAttribute(new Float32Array(60000*3),3);scene.add(im);GRASS.mesh=im}
 function satPix(k,t){if(GRASS.pix.has(k))return GRASS.pix.get(k);const img=t.m.material.map&&t.m.material.map.image;if(!img||!img.width)return null;try{const c=document.createElement('canvas');c.width=c.height=128;const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(img,0,0,128,128);const d=x.getImageData(0,0,128,128).data;GRASS.pix.set(k,d);return d}catch(e){GRASS.pix.set(k,false);return false}}
-function vegAt(lat,lon){let best=null,bz=-1;for(const [k,t] of SAT.tiles){const [w,n,e,s]=t.ll;if(lon<w||lon>e||lat>n||lat<s)continue;const z=+k.split('_')[0]||+(k.match(/\d+/)||[0])[0];if(z>bz&&t.m.material.map){bz=z;best=[k,t]}}if(!best)return null;
+function vegAt(lat,lon){let best=null,bz=-1;for(const [k,t] of SAT.tiles){const [w,n,e,s]=t.ll;if(lon<w||lon>e||lat>n||lat<s)continue;const z=t._z??(t._z=+k.split('_')[0]||+(k.match(/\d+/)||[0])[0]);if(z>bz&&t.m.material.map){bz=z;best=[k,t]}}if(!best)return null;
  const d=satPix(best[0],best[1]);if(!d)return null;const [w,n,e,s]=best[1].ll,u=clamp((lon-w)/(e-w),0,0.999),v=clamp((n-lat)/(n-s),0,0.999),i=(Math.floor(v*128)*128+Math.floor(u*128))*4,r=d[i],g=d[i+1],b=d[i+2];
  const green=g>r*1.04&&g>b*1.08&&g>45&&g<225;return green?[r/255,g/255,b/255]:null}
 function roadQAt(x,z){const key=Math.floor(toLat(z)/TS)+'_'+Math.floor(toLon(x)/TS);let q=GRASS.rq.get(key);if(!q){if(!RAW.has(key))return null;q=roadIndex(tileRoads(key));GRASS.rq.set(key,q);if(GRASS.rq.size>40)GRASS.rq.delete(GRASS.rq.keys().next().value)}return q}
@@ -2886,7 +2897,7 @@ function arrivalSoc(route,E,soc,s=0){return soc-energyBetween(route,s,route.tota
 // ============================================================ SIM
 function startGame(spec,color,A,B,route){
  setOrigin(A.lat,A.lon);
- const date=new Date(route.departUTC||(()=>{try{const tz=route.tz||approxIANA(A.lat,A.lon),ds=new Intl.DateTimeFormat('en-CA',{timeZone:tz,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());return zonedToUtc(ds+'T12:00',tz)}catch(err){return Date.now()}})()); /* default start: noon today at the start location (a custom departure time still wins) */
+ const date=new Date(route.departUTC||(()=>{try{const tz=route.tz||approxIANA(A.lat,A.lon),ds=DTF('en-CA',{timeZone:tz,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());return zonedToUtc(ds+'T12:00',tz)}catch(err){return Date.now()}})()); /* default start: noon today at the start location (a custom departure time still wins) */
  game={tz:route.tz,spec,color,A,B,route,simTime:date.getTime()/1000,t0:date.getTime()/1000,scale:1,paused:false,agents:[],peds:[],upcoming:[],sig:0,sigHold:0,blinkOn:false,lightsOn:false,dark:false,
   limitMph:25,rpm:800,soc:startSoc(),status:'',statusShort:'',clockStr:'',etaStr:'',destShort:B.short||B.label,arrived:false,bio:biome(A.lat,A.lon,date),nextStep:null,lastRebase:0,cam:'in',yaw:0,pitch:0,zoom:1,fov:70};
  const ego=buildCar(spec,color,{interior:true});scene.add(ego);
@@ -3602,19 +3613,19 @@ function step(){
 // ---- timezones: exact IANA zone from Open-Meteo, Intl handles DST (and Arizona's lack of it)
 function approxIANA(lat,lon){if(lon<-109.05&&lon>-114.8&&lat<37&&lat>31.3)return 'America/Phoenix';if(lon<-114.5||(lon<-114&&lat>42&&lat<46.5&&lon<-116.9))return 'America/Los_Angeles';if(lon<-102||(lon<-101&&lat>37))return 'America/Denver';if(lon<-87.5||(lon<-85&&lat<31))return 'America/Chicago';return 'America/New_York'}
 async function lookupTZ(lat,lon){try{const r=await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(3)}&longitude=${lon.toFixed(3)}&timezone=auto&forecast_days=1&current=temperature_2m`);const j=await r.json();if(j.timezone&&j.timezone!=='GMT')return j.timezone}catch(e){}return approxIANA(lat,lon)}
-function tzOffsetMs(tz,t){const p=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:tz,hourCycle:'h23',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'}).formatToParts(new Date(t)).map(x=>[x.type,x.value]));return Date.UTC(+p.year,+p.month-1,+p.day,+p.hour%24,+p.minute,+p.second)-Math.floor(t/1000)*1000}
+function tzOffsetMs(tz,t){const p=Object.fromEntries(DTF('en-US',{timeZone:tz,hourCycle:'h23',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'}).formatToParts(new Date(t)).map(x=>[x.type,x.value]));return Date.UTC(+p.year,+p.month-1,+p.day,+p.hour%24,+p.minute,+p.second)-Math.floor(t/1000)*1000}
 function zonedToUtc(str,tz){const [d,t]=str.split('T'),[y,m,dd]=d.split('-').map(Number),[h,mi]=t.split(':').map(Number);let g=Date.UTC(y,m-1,dd,h,mi);g-=tzOffsetMs(tz,g);g=Date.UTC(y,m-1,dd,h,mi)-tzOffsetMs(tz,g);return g}
-function tzHour(d){const tz=game.tz||approxIANA(toLat(game.ego.z),toLon(game.ego.x));return +new Intl.DateTimeFormat('en-US',{timeZone:tz,hourCycle:'h23',hour:'2-digit'}).format(d)%24}
-function localTime(d){const tz=game.tz||approxIANA(toLat(game.ego.z),toLon(game.ego.x));return new Intl.DateTimeFormat('en-US',{timeZone:tz,hour:'numeric',minute:'2-digit'}).format(d)}
+function tzHour(d){const tz=game.tz||approxIANA(toLat(game.ego.z),toLon(game.ego.x));return +DTF('en-US',{timeZone:tz,hourCycle:'h23',hour:'2-digit'}).format(d)%24}
+function localTime(d){const tz=game.tz||approxIANA(toLat(game.ego.z),toLon(game.ego.x));return DTF('en-US',{timeZone:tz,hour:'numeric',minute:'2-digit'}).format(d)}
 function nearCity(){const G=game;if(!G||!G.ego||G.cityBusy)return;const lat=toLat(G.ego.z),lon=toLon(G.ego.x),now=performance.now();
  if(G.cityAt&&Math.hypot((lat-G.cityAt[0])*111,(lon-G.cityAt[1])*85)<3&&now-G.cityT<90000)return;G.cityBusy=true;G.cityT=now;G.cityAt=[lat,lon];
  fetch(`https://photon.komoot.io/reverse?lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}&limit=5`).then(r=>r.json()).then(j=>{const f=(j.features||[]).map(x=>x.properties);const p=f.find(q=>/city|town|village|hamlet/.test(q.type)&&q.name)||f.find(q=>q.city)||f.find(q=>q.county);
   if(p)G.city=(/city|town|village|hamlet/.test(p.type)?p.name:p.city||p.county)+(p.state?', '+(US_ST[p.state]||p.state):'')}).catch(()=>{}).finally(()=>G.cityBusy=false)}
 const US_ST={Alabama:'AL',Alaska:'AK',Arizona:'AZ',Arkansas:'AR',California:'CA',Colorado:'CO',Connecticut:'CT',Delaware:'DE',Florida:'FL',Georgia:'GA',Idaho:'ID',Illinois:'IL',Indiana:'IN',Iowa:'IA',Kansas:'KS',Kentucky:'KY',Louisiana:'LA',Maine:'ME',Maryland:'MD',Massachusetts:'MA',Michigan:'MI',Minnesota:'MN',Mississippi:'MS',Missouri:'MO',Montana:'MT',Nebraska:'NE',Nevada:'NV','New Hampshire':'NH','New Jersey':'NJ','New Mexico':'NM','New York':'NY','North Carolina':'NC','North Dakota':'ND',Ohio:'OH',Oklahoma:'OK',Oregon:'OR',Pennsylvania:'PA','Rhode Island':'RI','South Carolina':'SC','South Dakota':'SD',Tennessee:'TN',Texas:'TX',Utah:'UT',Vermont:'VT',Virginia:'VA',Washington:'WA','West Virginia':'WV',Wisconsin:'WI',Wyoming:'WY','District of Columbia':'DC'};
 function updateClock(){const G=game,d=new Date(G.simTime*1000),tz=G.tz||approxIANA(toLat(G.ego.z),toLon(G.ego.x));
- $('hcTime').textContent=new Intl.DateTimeFormat('en-US',{timeZone:tz,hour:'numeric',minute:'2-digit',second:'2-digit'}).format(d);
- const abbr=new Intl.DateTimeFormat('en-US',{timeZone:tz,timeZoneName:'short'}).formatToParts(d).find(x=>x.type==='timeZoneName').value;
- const date=new Intl.DateTimeFormat('en-US',{timeZone:tz,weekday:'short',month:'short',day:'numeric'}).format(d);
+ $('hcTime').textContent=DTF('en-US',{timeZone:tz,hour:'numeric',minute:'2-digit',second:'2-digit'}).format(d);
+ const abbr=DTF('en-US',{timeZone:tz,timeZoneName:'short'}).formatToParts(d).find(x=>x.type==='timeZoneName').value;
+ const date=DTF('en-US',{timeZone:tz,weekday:'short',month:'short',day:'numeric'}).format(d);
  nearCity();$('hcZone').textContent=`${abbr} · ${date} · ${G.city||tz.replace('America/','').replace(/_/g,' ')}`;
  // re-check zone every ~20 km so crossing a timezone line updates the clock
  if(!G.tzBusy&&(G.tzAt===undefined||Math.abs(G.odoTZ-(G.odo||0))>20000)){G.tzBusy=true;G.odoTZ=G.odo||0;G.tzAt=1;lookupTZ(toLat(G.ego.z),toLon(G.ego.x)).then(z=>{if(z!==G.tz&&G.tz)G.tzChanged={from:G.tz,to:z,t:G.simTime};G.tz=z;G.tzBusy=false})}}
@@ -4286,7 +4297,7 @@ $('go').onclick=async()=>{
    if(!pl.ok)$('msg').textContent+=` Warning: not enough ${E.ice?'fuel stations':'DC fast chargers'} found within range for the whole trip (${sts.length} found).`}
   const route2=finalRoute;route2.tz=await lookupTZ(addrA.lat,addrA.lon);
   {const wsel=$('wxSel').value;if(wsel==='live'){$('loadTxt').textContent='Fetching current weather…';const lw=await liveWeather(addrA.lat,addrA.lon);setWeather(lw?lw.key:'clear',lw)}else setWeather(wsel)}
-  const depCustom=document.querySelector('input[name=dep]:checked').value==='custom'&&$('depAt').value;const depMode=document.querySelector('input[name=dep]:checked').value;route2.departUTC=depCustom?zonedToUtc($('depAt').value,route2.tz):depMode==='now'?Date.now():(()=>{try{const tz=route2.tz,ds=new Intl.DateTimeFormat('en-CA',{timeZone:tz,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());return zonedToUtc(ds+'T12:00',tz)}catch(err){return Date.now()}})(); /* default: noon today at the start */
+  const depCustom=document.querySelector('input[name=dep]:checked').value==='custom'&&$('depAt').value;const depMode=document.querySelector('input[name=dep]:checked').value;route2.departUTC=depCustom?zonedToUtc($('depAt').value,route2.tz):depMode==='now'?Date.now():(()=>{try{const tz=route2.tz,ds=DTF('en-CA',{timeZone:tz,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());return zonedToUtc(ds+'T12:00',tz)}catch(err){return Date.now()}})(); /* default: noon today at the start */
   $('loadTxt').textContent=`Route ${fmtDist(route2.total)}${route2.stops?` · ${route2.stops.length} charging stop(s)`:''} · streaming OpenStreetMap around start…`;
   try{const pick=o=>({label:o.label,short:o.short,lat:o.lat,lon:o.lon});localStorage.setItem('lastTrip',JSON.stringify({a:pick(addrA),b:pick(addrB)}))}catch(e){} /* remember this trip as next time's default */
   setOrigin(addrA.lat,addrA.lon);game={ego:{x:0,z:0},bio:biome(addrA.lat,addrA.lon,new Date())};
@@ -6000,8 +6011,8 @@ window.renderPerception=function(){const G=game;if(!G||!G.route)return;const are
   let v=[...D.stops];if(via&&via.length){const base=await _get(a,b,D.stops,0,opt);const pos=o=>projectOnRoute(base,o.lat,o.lon).s;v=[...D.stops,...via].sort((x,y)=>pos(x)-pos(y))}
   return _get(a,b,v,pick,opt)};
  const panel=UIX.banner('delivBox','left:8px;top:150px;font:12px system-ui;color:#e8eef5;background:#0e141dd9;border:1px solid #2a3a52;padding:6px 9px;border-radius:9px;display:none;max-width:260px;line-height:1.45');
- const clock=t=>{const G=game;try{return new Intl.DateTimeFormat('en-US',{timeZone:G.tz,hour:'numeric',minute:'2-digit'}).format(new Date(t*1000))}catch(e){return ''}};
- function deadline(st){const G=game;if(st.h==null)return null;const day=new Intl.DateTimeFormat('en-CA',{timeZone:G.tz}).format(new Date(G.t0*1000));let t=zonedToUtc(`${day}T${String(st.h).padStart(2,'0')}:${String(st.mi).padStart(2,'0')}`,G.tz)/1000;if(t<G.t0-3600)t+=86400;return t}
+ const clock=t=>{const G=game;try{return DTF('en-US',{timeZone:G.tz,hour:'numeric',minute:'2-digit'}).format(new Date(t*1000))}catch(e){return ''}};
+ function deadline(st){const G=game;if(st.h==null)return null;const day=DTF('en-CA',{timeZone:G.tz}).format(new Date(G.t0*1000));let t=zonedToUtc(`${day}T${String(st.h).padStart(2,'0')}:${String(st.mi).padStart(2,'0')}`,G.tz)/1000;if(t<G.t0-3600)t+=86400;return t}
  function draw(){const G=game;panel.innerHTML='<b>📦 Deliveries</b><br>'+D.run.map(s=>`${s.done?(s.late>0?'🔴':'🟢'):s===D.cur?'🚚':'⬜'} ${s.name.slice(0,28)}${s.dl?` <span style="opacity:.7">by ${clock(s.dl)}</span>`:''}${s.done?` <span style="opacity:.8">${s.late>0?Math.round(s.late/60)+' min late':'on time'}</span>`:''}`).join('<br>')}
  MODS.push({id:'delivery',reroute(){},disable(){capSet('deliv',null);D.cur=null},
   start(){const G=game;D.run=[];panel.style.display='none';if(!D.stops.length||!(ta.value||'').trim())return;for(const st of D.stops){D.run.push({...st,rs:projectOnRoute(G.route,st.lat,st.lon).s,dl:deadline(st),done:false})}D.run.sort((a,b)=>a.rs-b.rs);D.cur=D.run[0];panel.style.display='block';draw()},
@@ -7168,7 +7179,7 @@ nwr["man_made"~"^(tower|lighthouse)$"]["name"](${bb});
    on undivided roads, and nobody passes until the arm folds away. */
 (function(){
  const SC={zones:[],buses:[],next:0};window.SCHOOL=SC;const rnd=(a,b)=>a+Math.random()*(b-a);const HK=(window.PLAN_HOOKS=window.PLAN_HOOKS||[]);
- function active(){const G=game;try{const d=new Date(G.simTime*1000),wd=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].indexOf(new Intl.DateTimeFormat('en-US',{timeZone:G.tz,weekday:'short'}).format(d)),h=tzHour(d);return wd>0&&wd<6&&((h>=7&&h<9)||(h>=14&&h<16))}catch(e){return false}}
+ function active(){const G=game;try{const d=new Date(G.simTime*1000),wd=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].indexOf(DTF('en-US',{timeZone:G.tz,weekday:'short'}).format(d)),h=tzHour(d);return wd>0&&wd<6&&((h>=7&&h<9)||(h>=14&&h<16))}catch(e){return false}}
  function beacon(){const g=new THREE.Group();for(const y of [0.25,-0.25]){const m=new THREE.Mesh(new THREE.SphereGeometry(0.12,12,8),new THREE.MeshBasicMaterial({color:0x553300}));m.position.set(0,2.95+y*0,y*1.6);g.add(m)}g.userData.lamps=g.children;return g}
  function zoneSign(s,off,yaw){const g=ACT.sign('SCHOOL\nZONE\nSPEED\nLIMIT 20\nWHEN\nFLASHING','#f5f5f0','#111',0.9,1.5);const b=beacon();b.position.y=0.6;g.add(b);const p=ACT.pose(s,off);g.position.set(p.x,p.y,p.z);g.rotation.y=p.h-Math.PI/2+(yaw||0);g.userData.beacon=b;scene.add(g);return g}
  function buildZones(){const G=game,R=G.route;for(const f of OSMX.feat){if(f.kind!=='school'||f._z)continue;f._z=1;const pr=projectOnRoute(R,f.lat,f.lon);if(pr.off>150)continue;
@@ -7828,7 +7839,7 @@ void main(){vec3 d=normalize(vd);float h=max(d.y,0.);vec3 c=mix(hor,top,pow(h,.4
 (function(){
  const EV={stadium:null,fest:null,crowd:[]};window.EVENTS=EV;const rnd=(a,b)=>a+Math.random()*(b-a);
  const hsh=s=>{let h=2166136261;for(const c of s)h=Math.imul(h^c.charCodeAt(0),16777619);return (h>>>0)/4294967295};
- const localNow=()=>{const G=game,d=new Date(G.simTime*1000);let h=12,wd=3;try{h=tzHour(d);wd=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].indexOf(new Intl.DateTimeFormat('en-US',{timeZone:G.tz,weekday:'short'}).format(d))}catch(e){}return {h,wd,day:new Intl.DateTimeFormat('en-CA',{timeZone:G.tz}).format(d)}};
+ const localNow=()=>{const G=game,d=new Date(G.simTime*1000);let h=12,wd=3;try{h=tzHour(d);wd=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].indexOf(DTF('en-US',{timeZone:G.tz,weekday:'short'}).format(d))}catch(e){}return {h,wd,day:DTF('en-CA',{timeZone:G.tz}).format(d)}};
  const _tf=window.trafficFactor;window.trafficFactor=function(){let f;try{f=trafficFactor0()*(({clear:1,rain:0.85,blizzard:0.3,hurricane:0.08,fog:0.8,dust:0.5,smoke:0.7})[WX.key]??0.8)}catch(e){f=_tf()}if(!isFinite(f))f=1;return f*(EV.stadium&&EV.stadium.near?1.6:1)};
  function gameDay(f){const {h,wd,day}=localNow(),r=hsh(f.id+day);const weekend=wd===0||wd===6;return weekend?(r<0.55&&h>=11&&h<19):(r<0.3&&h>=17&&h<23)}
  const TEAM=[[0xc8102e,0xffffff],[0x003087,0xffc72c],[0x006847,0xffffff],[0x4f2683,0xffc62f],[0xfb4f14,0x002244],[0x0b162a,0xc83803]];
@@ -10395,7 +10406,7 @@ void main(){vec3 d=normalize(vd);float h=max(d.y,0.);vec3 c=mix(hor,top,pow(h,.4
  MD.register({id:'rush',name:'🚦 Rush-hour commuter',desc:'Weekday 7:30 am departure into downtown in heavy traffic. You must badge in by the deadline shown – score is minutes early (negative = late).',fmt:v=>(v>=0?'+':'')+v.toFixed(1)+' min',
   setup(){const r=pick(COMMUTES);const [A,B]=T(r);setTrip(A,B);const d=new Date();d.setDate(d.getDate()+((8-d.getDay())%7||1));while(d.getDay()===0||d.getDay()===6)d.setDate(d.getDate()+1);document.getElementById('depAt').value=d.toISOString().slice(0,10)+'T07:30';document.querySelector('input[name=dep][value=custom]').checked=true},
   start(){const G=game;this.dl=G.simTime+Math.max(20,G.route.total/1000/35*60*1.35+8)*60;this.tf=window.trafficFactor;const tf=this.tf;window.trafficFactor=()=>tf()*1.8},
-  frame(){const G=game,left=(this.dl-G.simTime)/60;MD.hud(`🚦 Badge in by ${new Intl.DateTimeFormat('en-US',{timeZone:G.tz,hour:'numeric',minute:'2-digit'}).format(new Date(this.dl*1000))} · ${left>=0?Math.floor(left)+' min left':'LATE '+Math.ceil(-left)+' min'} · ETA ${G.etaStr||''}`)},
+  frame(){const G=game,left=(this.dl-G.simTime)/60;MD.hud(`🚦 Badge in by ${DTF('en-US',{timeZone:G.tz,hour:'numeric',minute:'2-digit'}).format(new Date(this.dl*1000))} · ${left>=0?Math.floor(left)+' min left':'LATE '+Math.ceil(-left)+' min'} · ETA ${G.etaStr||''}`)},
   arrive(){const v=(this.dl-game.simTime)/60,rank=MD.record('rush',tripKey(),v);MD.toast(v>=0?`🚦 Made it with ${v.toFixed(1)} min to spare!<br>Rank #${rank}`:`🚦 ${(-v).toFixed(1)} min late… the boss noticed.<br>Rank #${rank}`,9000);if(this.tf)window.trafficFactor=this.tf}});
  /* ---------- 74 fuel economy ---------- */
  MD.register({id:'eco',name:'🍃 Fuel-economy challenge',desc:'Arrive using as little energy per mile as possible. Tip: Comfort style, gentle speeds. Score = miles per kWh (or mpg).',fmt:v=>v.toFixed(2),
@@ -10529,7 +10540,7 @@ void main(){vec3 d=normalize(vd);float h=max(d.y,0.);vec3 c=mix(hor,top,pow(h,.4
  function snap(){if(window.__GPU)return null; /* WebGPU: no synchronous pixel read-back; an extra scene render here froze the game for seconds */try{const G=game,cam=new THREE.PerspectiveCamera(55,16/9,0.3,5000),e=G.ego;cam.position.set(e.x-Math.cos(e.head)*14+Math.sin(e.head)*5,e.mesh.position.y+6,e.z+Math.sin(e.head)*14+Math.cos(e.head)*5);cam.lookAt(e.x+Math.cos(e.head)*6,e.mesh.position.y+1.5,e.z-Math.sin(e.head)*6);cam.updateMatrixWorld();
   const rt=new THREE.WebGLRenderTarget(320,180),prev=renderer.getRenderTarget();renderer.setRenderTarget(rt);renderer.render(scene,cam);const px=new Uint8Array(320*180*4);renderer.readRenderTargetPixels(rt,0,0,320,180,px);renderer.setRenderTarget(prev);rt.dispose();
   const c=document.createElement('canvas');c.width=320;c.height=180;const x=c.getContext('2d'),img=x.createImageData(320,180);for(let y=0;y<180;y++)for(let i=0;i<320*4;i++){const v=px[(179-y)*320*4+i];img.data[y*320*4+i]=i%4===3?255:Math.min(255,Math.pow(v/255,1/2.2)*255)}x.putImageData(img,0,0);return c.toDataURL('image/jpeg',0.72)}catch(e){return null}}
- function add(icon,text,photo){const G=game;const t=new Intl.DateTimeFormat('en-US',{timeZone:G.tz,hour:'numeric',minute:'2-digit'}).format(new Date(G.simTime*1000));const e={icon,text,t,place:((G.city||'')+'').split(',').slice(0,2).join(','),mi:+(G.odo/1609).toFixed(1),photo:photo?snap():null};J.entries.push(e);if(J.entries.length>120)J.entries.shift();try{localStorage.setItem('journal',JSON.stringify({trip:(G.A.short||'')+' → '+(G.B.short||''),car:G.spec.name,entries:J.entries.map(x=>({...x,photo:null}))}))}catch(err){}}
+ function add(icon,text,photo){const G=game;const t=DTF('en-US',{timeZone:G.tz,hour:'numeric',minute:'2-digit'}).format(new Date(G.simTime*1000));const e={icon,text,t,place:((G.city||'')+'').split(',').slice(0,2).join(','),mi:+(G.odo/1609).toFixed(1),photo:photo?snap():null};J.entries.push(e);if(J.entries.length>120)J.entries.shift();try{localStorage.setItem('journal',JSON.stringify({trip:(G.A.short||'')+' → '+(G.B.short||''),car:G.spec.name,entries:J.entries.map(x=>({...x,photo:null}))}))}catch(err){}}
  function view(){let d=document.getElementById('jBox');if(d){d.remove();return}d=UIX.banner('jBox','top:60px;right:12px;width:380px;max-height:75vh;overflow:auto;background:#f7f3ea;color:#2a2418;border:1px solid #c9b894;border-radius:12px;padding:14px;pointer-events:auto;font:13px Georgia,serif;z-index:70;box-shadow:0 8px 30px #0008');
   const G=game;d.innerHTML=`<b style="font-size:16px">📔 ${G.A.short} → ${G.B.short}</b> <button id="jX" style="float:right">✕</button><div style="font-size:11px;opacity:.7">${G.spec.name}</div>`+J.entries.map(e=>`<div style="margin:10px 0;border-top:1px dashed #c9b894;padding-top:8px"><div style="font-size:11px;opacity:.7">${e.t} · mile ${e.mi}${e.place?' · '+e.place:''}</div><div>${e.icon} ${e.text}</div>${e.photo?`<img src="${e.photo}" style="width:100%;border-radius:6px;margin-top:5px">`:''}</div>`).join('')+`<button id="jSave" style="margin-top:8px">💾 Save journal</button>`;
   d.querySelector('#jX').onclick=()=>d.remove();d.querySelector('#jSave').onclick=()=>{const html=`<!doctype html><meta charset="utf-8"><title>Road trip: ${G.A.short} to ${G.B.short}</title><body style="font:16px Georgia,serif;max-width:720px;margin:40px auto;background:#f7f3ea;color:#2a2418"><h1>${G.A.short} → ${G.B.short}</h1><p><i>${G.spec.name} · ${new Date().toLocaleDateString()}</i></p>`+J.entries.map(e=>`<hr><p><small>${e.t} · mile ${e.mi}${e.place?' · '+e.place:''}</small><br>${e.icon} ${e.text}</p>${e.photo?`<img src="${e.photo}" style="width:100%;border-radius:8px">`:''}`).join('')+'</body>';const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([html],{type:'text/html'}));a.download='road-trip-journal.html';document.body.appendChild(a);a.click();a.remove()}}
@@ -11305,7 +11316,7 @@ MODS.push({id:'rideshare',start(){panel(on())},frame(){if(on())panel(true)}});
  /* smooth 1-D value noise along the route (metres) → 0..1 */
  const h=i=>{const x=Math.sin(i*127.1+311.7)*43758.5453;return x-Math.floor(x)},noise=s=>{const i=Math.floor(s),f=s-i,u=f*f*(3-2*f);return h(i)*(1-u)+h(i+1)*u};
  function varied(){const G=game,s=(G&&G.ego?G.ego.s:0)/2000;const n=noise(s)*0.7+noise(s*3.1+9)*0.3;return n<0.12?4.5:n<0.3?0.25:n<0.6?1:n<0.85?1.8:3} /* jam / light / normal / busy / heavy */
- function liveHour(){const G=game;try{const lat=toLat(G.ego.z),lon=toLon(G.ego.x),tz=G.tz||approxIANA(lat,lon);return +new Intl.DateTimeFormat('en-US',{timeZone:tz,hour:'numeric',hour12:false}).format(new Date())%24}catch(e){return new Date().getHours()}}
+ function liveHour(){const G=game;try{const lat=toLat(G.ego.z),lon=toLon(G.ego.x),tz=G.tz||approxIANA(lat,lon);return +DTF('en-US',{timeZone:tz,hour:'numeric',hour12:false}).format(new Date())%24}catch(e){return new Date().getHours()}}
  const CURVE=[.12,.08,.06,.06,.1,.25,.55,.95,1,.75,.6,.65,.7,.68,.7,.8,.95,1,.85,.6,.45,.35,.25,.18];
  T.mult=()=>{switch(T.level){case'none':return 0;case'light':return 0.35;case'heavy':return 2.2;case'jam':return 4.5;case'varied':return varied();case'live':return null;default:return 1}};
  const _tf=window.trafficFactor,BOOST=1.75; /* every level above none runs ~75% busier than before */
@@ -12187,7 +12198,7 @@ MODS.push({id:'rideshare',start(){panel(on())},frame(){if(on())panel(true)}});
    if(G.cam==='in'){const s=Math.sin(e.head||0),c=Math.cos(e.head||0),lon=clamp(-(R.ax||0)*0.006,-0.05,0.05),lat=clamp((R.ay||0)*0.005,-0.05,0.05),bz=(/gravel|dirt|sett/.test(G.surface||'')?0.004:0.001)*Math.min(1,e.v/10)+wakeT*0.01,t=performance.now();
     const dx=c*lon+s*lat+Math.sin(t*0.09)*bz,dz=-s*lon+c*lat+Math.cos(t*0.07)*bz,dy=Math.sin(t*0.11)*bz;camSave=[dx,dy,dz];camera.position.x+=dx;camera.position.y+=dy;camera.position.z+=dz}
    /* telemetry extras when the panel (G) is open */
-   const tel=[...document.querySelectorAll('canvas')].find(c=>c.width===440&&c.height===380&&c.style.display!=='none'&&c.style.position==='fixed');if(tel){const x=tel.getContext('2d');x.save();x.scale(2,2);
+   const isTel=c=>c.width===440&&c.height===380&&c.style.position==='fixed';if(!(window._telC&&_telC.isConnected&&isTel(_telC))){const n=performance.now();if(!(n<(window._telScan||0))){window._telScan=n+1000;window._telC=[...document.querySelectorAll('canvas')].find(isTel)||null}} /* look the panel canvas up once a second at most, not every frame */const tel=window._telC&&_telC.isConnected&&isTel(_telC)&&_telC.style.display!=='none'?_telC:null;if(tel){const x=tel.getContext('2d');x.save();x.scale(2,2);
     const T=X.trace,x0=125,y0=105,w=90,h=18;x.fillStyle='#ffffff10';x.fillRect(x0,y0,w,h);const line=(k,col,sc)=>{x.strokeStyle=col;x.beginPath();T.forEach((p,i)=>{const px=x0+i/150*w,py=y0+h-clamp(p[k]*sc,0,h);i?x.lineTo(px,py):x.moveTo(px,py)});x.stroke()};line(0,'#cfd8e3',0.4);line(1,'#4be38a',3);line(2,'#ff5040',3);line(3,'#ffb000',15);
     x.font='600 7px system-ui';x.fillStyle='#cfd8e3';x.fillText(`P ${(X.press*2.3).toFixed(2)} bar · core ${Math.round(X.cT)}° · surf ${Math.round(X.sT)}°${X.blown>=0?' · BLOWOUT':''}${X.gravel>0.1?' · gravel':''}`,8,174);
     x.fillText(`brakes F ${Math.round(X.bF)}° R ${Math.round(X.bR)}° · ρ ${X.rho.toFixed(2)} · tip ${Math.round(Math.abs(X.tip)*100)}% · Shift+L log`,8,183);
@@ -13932,8 +13943,9 @@ float PCSSsun(sampler2D sm,vec4 sc){float z=sc.z;float bs=0.,bn=0.;
    const dirty=nBent>0;SRC.length=0;SRC.push(g.ego);
    for(const ag of g.agents)if(ag.mesh&&ag.v>3){const dx=ag.mesh.position.x-g.ego.x,dz=ag.mesh.position.z-g.ego.z;if(dx*dx+dz*dz<60*60)SRC.push(ag)}
    const R=3.5,R2=R*R,ns=SRC.length;let touched=0;
+   let bx0=Infinity,bx1=-Infinity,bz0=Infinity,bz1=-Infinity;for(let s=0;s<ns;s++){const c=SRC[s],p=c.mesh?c.mesh.position:c;if(p.x<bx0)bx0=p.x;if(p.x>bx1)bx1=p.x;if(p.z<bz0)bz0=p.z;if(p.z>bz1)bz1=p.z}bx0-=R;bx1+=R;bz0-=R;bz1+=R; /* clumps outside this box can't be pushed by anything this frame */
    for(let i=0;i<n;i++){const b=i*16,x=O[b+12],z=O[b+14];let lx=0,lz=0;
-    for(let s=0;s<ns;s++){const c=SRC[s],p=c.mesh?c.mesh.position:c,dx=x-p.x,dz=z-p.z,d2=dx*dx+dz*dz;if(d2>R2)continue;const d=Math.sqrt(d2)||0.01,k=(1-d/R)*Math.min(1,0.25+(c.v||0)/20)*0.9;lx+=dx/d*k;lz+=dz/d*k}
+    if(x>=bx0&&x<=bx1&&z>=bz0&&z<=bz1)for(let s=0;s<ns;s++){const c=SRC[s],p=c.mesh?c.mesh.position:c,dx=x-p.x,dz=z-p.z,d2=dx*dx+dz*dz;if(d2>R2)continue;const d=Math.sqrt(d2)||0.01,k=(1-d/R)*Math.min(1,0.25+(c.v||0)/20)*0.9;lx+=dx/d*k;lz+=dz/d*k}
     let Lx=LX[i],Lz=LZ[i];if(lx===0&&lz===0&&Lx===0&&Lz===0)continue; /* untouched and upright: the common case */
     const r=lx||lz?0.35:0.06;Lx+=(lx-Lx)*r;Lz+=(lz-Lz)*r;
     if(Math.abs(Lx)+Math.abs(Lz)<0.004){LX[i]=0;LZ[i]=0;if(BENT[i]){a[b+4]=O[b+4];a[b+5]=O[b+5];a[b+6]=O[b+6];BENT[i]=0}continue}
