@@ -921,7 +921,7 @@ async function mkTile(key){if(!MKSRC.sources.length||!TILES.has(key))return;cons
 /* nearest drivable road segment: point on it, unit direction, road width */
 function mkNearRoad(key,x,z,maxD){let best=null;for(const w of tileRoads(key)){if(w.route)continue;const P=w.pts;for(let k=0;k<P.length-1;k++){const a=P[k],b=P[k+1],dx=b[0]-a[0],dz=b[1]-a[1],L2=dx*dx+dz*dz||1,t=clamp(((x-a[0])*dx+(z-a[1])*dz)/L2,0,1),qx=a[0]+dx*t,qz=a[1]+dz*t,d=Math.hypot(x-qx,z-qz);if(d<maxD&&(!best||d<best.d)){const l=Math.sqrt(L2);best={d,x:qx,z:qz,fx:dx/l,fz:dz/l,w:w.w}}}}return best}
 function mkRender(key){const T=TILES.get(key),F=MKSRC.tileFeats.get(key);if(!T||!F)return;if(T.ext){T.group.remove(T.ext);T.ext.traverse(o=>{if(o.geometry)o.geometry.dispose()})}
- const bW=new Buf(),bRed=new Buf(),bDec=new Buf();const sv={dec:MK.dec,red:MK.red};MK.dec=bDec;MK.red=bRed;const cnt={};const osmNear=(x,z,r)=>{for(const c of CONTROLS.values())if(Math.hypot(c.x-x,c.z-z)<r)return true;return false};
+ const bW=new Buf(),bRed=new Buf(),bDec=new Buf();const sv={dec:MK.dec,red:MK.red};MK.dec=bDec;MK.red=bRed;const cnt={};
  const P=c=>[toX(c[0]),toZ(c[1])];const lines=g=>g.type==='LineString'?[g.coordinates]:g.type==='MultiLineString'?g.coordinates:g.type==='Polygon'?[g.coordinates[0]]:g.type==='MultiPolygon'?g.coordinates.map(p=>p[0]):[];
  const pts=g=>g.type==='Point'?[g.coordinates]:g.type==='MultiPoint'?g.coordinates:lines(g).map(l=>l[Math.floor(l.length/2)]);
  const across=(r,fn)=>{const rx=-r.fz,rz=r.fx;fn(rx,rz)};
@@ -1672,7 +1672,6 @@ function unloadTile(key){const T=TILES.get(key);if(!T)return;bDrop(key);scene.re
 // traffic signal timing: 64 s cycle, two axes
 function axisOf(dx,dz){return Math.abs(dx)>Math.abs(dz)?0:1}
 function signalState(id,axis,t){const c=64,off=hash(id)*c;let p=((t+off)%c+c)%c;if(axis)p=(p+32)%c;return p<27?'G':p<31?'Y':'R'}
-function signalRemaining(id,axis,t){const c=64,off=hash(id)*c;let p=((t+off)%c+c)%c;if(axis)p=(p+32)%c;return p<27?27-p:p<31?31-p:c-p}
 
 // ============================================================ CAR MODEL BUILDER (lofted body generated from published dimensions)
 // Shape keys: fractions of overall length (u: 0 = rear bumper, 1 = front bumper) and of overall height.
@@ -3339,7 +3338,6 @@ function updateChase(dt,rt){const G=game;if(!CHASE.on||!G||!G.ego)return;const e
  if(smartOn()){}else if(closest<45){CHASE.evade=lerp(CHASE.evade,-side*2.6+Math.sin(CHASE.weave*2.2)*0.8,Math.min(1,dt*3));CHASE.evadeT=2.5}else if(CHASE.pass>0){CHASE.evade=lerp(CHASE.evade,-3.4,Math.min(1,dt*3.5));CHASE.evadeT=1}else{CHASE.evadeT-=dt;if(CHASE.evadeT<=0)CHASE.evade=lerp(CHASE.evade,0,Math.min(1,dt*0.6))}
  if(CHASE.spin>0){CHASE.spin-=dt;e.v=Math.min(e.v,6)}
  G.chaseInfo=`🚨 ${CHASE.cops.length} unit${CHASE.cops.length>1?'s':''} · closest ${Math.round(closest)} m · PITs ${CHASE.pits}`;chaseUI()}
-function chaseCrunch(){if(!audio.ctx||audio.muted)return;const C=audio.ctx,n=C.createBufferSource();n.buffer=audio.noiseBuf;const f=C.createBiquadFilter();f.type='lowpass';f.frequency.value=900;const g=C.createGain();g.gain.setValueAtTime(0.9,C.currentTime);g.gain.exponentialRampToValueAtTime(0.001,C.currentTime+0.7);n.connect(f);f.connect(g);g.connect(audio.master);n.start();n.stop(C.currentTime+0.8)}
 function chaseSpinYaw(){return CHASE.spin>0?CHASE.spinDir*Math.sin((1.6-CHASE.spin)/1.6*Math.PI)*1.9:0}
 // ============================================================ COLLISIONS
 // Every vehicle is an oriented box (real length × width) with a mass and yaw inertia. Overlaps are found with the separating-axis
@@ -3620,7 +3618,6 @@ function updateClock(){const G=game,d=new Date(G.simTime*1000),tz=G.tz||approxIA
  nearCity();$('hcZone').textContent=`${abbr} · ${date} · ${G.city||tz.replace('America/','').replace(/_/g,' ')}`;
  // re-check zone every ~20 km so crossing a timezone line updates the clock
  if(!G.tzBusy&&(G.tzAt===undefined||Math.abs(G.odoTZ-(G.odo||0))>20000)){G.tzBusy=true;G.odoTZ=G.odo||0;G.tzAt=1;lookupTZ(toLat(G.ego.z),toLon(G.ego.x)).then(z=>{if(z!==G.tz&&G.tz)G.tzChanged={from:G.tz,to:z,t:G.simTime};G.tz=z;G.tzBusy=false})}}
-function localTimeOld(d,lon){const off=approxTZ(toLat(game.ego.z),lon,d);const t=new Date(d.getTime()+off*3600000);let h=t.getUTCHours(),m=t.getUTCMinutes();const ap=h>=12?'PM':'AM';h=h%12||12;return `${h}:${String(m).padStart(2,'0')} ${ap}`}
 function approxTZ(lat,lon,d){const mo=d.getUTCMonth();const dst=mo>=2&&mo<=9;let z=lon<-114.5?-8:lon<-102||(lon<-101&&lat>37)?-7:lon<-87.5?-6:-5;if(lon<-109&&lon>-114.8&&lat<37)return -7; /* Arizona: no DST */return z+(dst?1:0)}
 function fastTravel(){const G=game,rate=G.scale*Math.max(G.ego.v,1);if(G.charging||G.tow)return G.fast=false;G.fast=G.scale>1&&(G.fast?rate>250:rate>400);return G.fast} /* scenery is only dropped when game time is sped up – a fast car at normal time keeps its world, even above 1,000 mph */
 const _TB=new THREE.Box3();
@@ -5199,9 +5196,6 @@ async function protestReroute(){const G=game,P=G.protest,e=G.ego;P.state='rerout
   if(best){best.stops=[];buildEnergyProfile(best,ES());G.route=best;G.stops=[];G.stopIdx=0;e.s=0;e.x=0;e.z=0;e.handled.clear();G.agents.forEach(a=>scene.remove(a.mesh));G.agents=[];if(G.rr){scene.remove(G.rr.mesh);G.rr=null}
    P.state='bypassed';G.status='Re-routed around the protest ('+fmtDist(best.total)+')';return}
   P.state='waiting';G.status='No way around – waiting for the protest to clear'}catch(err){P.state='waiting';G.status='Waiting for the protest to clear'}}
-function getRouteFromOSRM(rt,pts){const cum=[0];for(let i=1;i<pts.length;i++)cum.push(cum[i-1]+hav(pts[i-1],pts[i]));const nodes=[],speed=[],steps=[];rt.legs.forEach((lg,li)=>{const n=lg.annotation.nodes;nodes.push(...(li?n.slice(1):n));speed.push(...lg.annotation.speed)});while(nodes.length<pts.length)nodes.push(0);
- let from=0;for(const lg of rt.legs)for(const st of lg.steps){const loc=st.maneuver.location;let best=from,bd=1e18;for(let i=from;i<pts.length;i++){const d=(pts[i][0]-loc[0])**2+(pts[i][1]-loc[1])**2;if(d<bd){bd=d;best=i}if(bd<1e-12)break}from=best;steps.push({ref:st.ref||'',idx:best,s:cum[best],type:st.maneuver.type,mod:st.maneuver.modifier,name:st.name||st.ref||'',mw:/^(I|Interstate)[\s-]?\d/i.test(st.ref||'')||((st.intersections||[])[0]||{}).classes&&st.intersections[0].classes.includes('motorway')})}
- return{pts,cum,total:cum[cum.length-1],nodes,speed,steps,legEnds:[],duration:rt.duration,hint:0}}
 function updateProtest(dt,rdt){const G=game,P=G.protest;if(!P)return;const t=performance.now()/1000;
  // chant rhythm "JUST · STOP · OIL · (rest)": 4 beats of 0.6 s; everyone moves on the beat, a little out of sync like a real crowd
  const ct=protestClock(),PER=2.4;
@@ -9257,9 +9251,6 @@ void main(){vec3 d=normalize(vd);float h=max(d.y,0.);vec3 c=mix(hor,top,pow(h,.4
   /* cabin lining: the steel shell only draws its outside, so line the cabin with dark trim everywhere except the glass */
   const hood=new THREE.Group();g.add(hood);ud.hood=hood; /* cabin view hides ud.body and shows ud.hood: the lining lives here */
   const trim=new THREE.MeshStandardMaterial({color:0x2a2d31,roughness:0.85,side:THREE.DoubleSide,flatShading:true});
-  const inPanel=(p,q,t0,t1)=>{const a=along(p,q,t0),b=along(p,q,t1),n=[-(q[1]-p[1]),q[0]-p[0]],nl=Math.hypot(...n),o=[n[0]/nl*0.04,n[1]/nl*0.04],w=y=>hw(y)-0.05;
-   const v=[[a[0]+o[0],a[1]+o[1],w(a[1])],[b[0]+o[0],b[1]+o[1],w(b[1])],[b[0]+o[0],b[1]+o[1],-w(b[1])],[a[0]+o[0],a[1]+o[1],-w(a[1])]];const gg=new THREE.BufferGeometry();gg.setAttribute('position',new THREE.Float32BufferAttribute([...v[0],...v[1],...v[2],...v[0],...v[2],...v[3]],3));gg.computeVertexNormals();hood.add(new THREE.Mesh(gg,trim))};
-  const inSide=(pts,s)=>{const v=pts.map(([x,y])=>[x,y,s*(hw(y)-0.04)]);const gg=new THREE.BufferGeometry();gg.setAttribute('position',new THREE.Float32BufferAttribute([...v[0],...v[1],...v[2],...v[0],...v[2],...v[3]],3));gg.computeVertexNormals();hood.add(new THREE.Mesh(gg,trim))};
   const yAt=(p,q,x)=>p[1]+(q[1]-p[1])*(x-p[0])/(q[0]-p[0]); /* height of a profile edge at x */
   /* full inner skin: tile every hull face in ~8 cm cells, 3 cm inside the steel, leaving out only cells behind glass */
   {const C=0.08,pp=[],inPoly=(x,y,P)=>{let sg=0;for(let k=0;k<P.length;k++){const a=P[k],b=P[(k+1)%P.length],c=(b[0]-a[0])*(y-a[1])-(b[1]-a[1])*(x-a[0]);if(c!==0){if(sg&&Math.sign(c)!==sg)return false;sg=Math.sign(c)}}return true};
@@ -13339,10 +13330,8 @@ float PCSSsun(sampler2D sm,vec4 sc){float z=sc.z;float bs=0.,bn=0.;
    opaque glass (as real car glass looks from the street) and its inside faces with the original light tint. */
 (function(){
  if(!window.__GPU)return;const _bc=window.buildCar;if(typeof _bc!=='function')return;
- const OUT=new WeakMap(),IN=new WeakMap(); /* every car builds its own glass material: weak, so dropped cars don't pile up */
+ const IN=new WeakMap(); /* every car builds its own glass material: weak, so dropped cars don't pile up */
  const isGlass=m=>m&&m.isMeshPhysicalMaterial&&m.transparent&&m.side===THREE.DoubleSide&&m.color&&m.color.getHex()===0x1a2128;
- /* a plain Standard material: the cloned Physical glass (clearcoat, high ior) drew nothing under WebGPU; blue-grey, because near-black glass read as an open cabin against dark backdrops */
- const outOf=m=>{let o=OUT.get(m);if(!o){o=new THREE.MeshStandardMaterial({color:0x3a4a5c,metalness:0.5,roughness:0.1,envMapIntensity:1.2,transparent:true,opacity:0.9,depthWrite:false,side:THREE.FrontSide});OUT.set(m,o)}return o};
  const inOf=m=>{let o=IN.get(m);if(!o){o=m.clone();o.side=THREE.BackSide;IN.set(m,o)}return o};
  const NONE=new THREE.MeshBasicMaterial({visible:false}); /* other slots of a multi-material mesh: not drawn by the outside copy */
  function split(g,inside){const oo=m=>inside?ownOut(g):out2; /* glasshouse winding is mixed: outside the driver's own car the outer glass is double-sided */
