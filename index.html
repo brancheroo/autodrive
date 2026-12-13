@@ -2491,8 +2491,12 @@ function grassGeo(){const blades=5,pos=[],col=[],uv=[];for(let b=0;b<blades;b++)
  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));g.setAttribute('color',new THREE.Float32BufferAttribute(col,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));g.computeVertexNormals();
  const n=g.attributes.normal;for(let i=0;i<n.count;i++)n.setXYZ(i,0,1,0); // up-facing normals: grass lit like a lawn, no black backsides
  return g}
-function grassInit(){const m=new THREE.MeshLambertMaterial({vertexColors:true,side:THREE.DoubleSide});m.onBeforeCompile=sh=>{sh.uniforms.gTime=GRASS.uni.time;sh.uniforms.gWind=GRASS.uni.wind;
-  sh.vertexShader='uniform float gTime;uniform float gWind;\n'+sh.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n float hgt=uv.y; vec4 ip=instanceMatrix*vec4(0.,0.,0.,1.); float ph=ip.x*0.37+ip.z*0.21; transformed.x+=hgt*hgt*(sin(gTime*2.1+ph)*0.08+0.05)*gWind; transformed.z+=hgt*hgt*cos(gTime*1.7+ph*1.3)*0.05*gWind;')};
+function grassInit(){const m=new THREE.MeshLambertMaterial({vertexColors:true,side:THREE.DoubleSide});if(!GRASS.uni.push)GRASS.uni.push={value:Array.from({length:16},()=>new THREE.Vector4())};
+ m.onBeforeCompile=sh=>{sh.uniforms.gTime=GRASS.uni.time;sh.uniforms.gWind=GRASS.uni.wind;sh.uniforms.gPush=GRASS.uni.push;GRASS.gpuLean=true;
+  /* cars push the grass aside on the GPU: gPush = (x, z, strength, -) of the ride and nearby moving cars plus a short trail of where they were
+     (so it springs back gradually). This replaced rewriting and re-uploading the whole instance buffer (up to 3.8 MB) every frame. */
+  sh.vertexShader=sh.vertexShader.replace('#include <project_vertex>','vec4 mvPosition=vec4(transformed,1.0);\n#ifdef USE_INSTANCING\n mvPosition=instanceMatrix*mvPosition;\n {vec2 gb=instanceMatrix[3].xz,gL=vec2(0.);for(int i=0;i<16;i++){vec4 q=gPush[i];if(q.z<=0.)continue;vec2 d=gb-q.xy;float d2=dot(d,d);if(d2>12.25)continue;float dd=max(sqrt(d2),0.01);gL+=d/dd*(1.-dd/3.5)*q.z;}\n  float gm=length(gL);if(gm>1.)gL/=gm;float hW=transformed.y*length(instanceMatrix[1].xyz);mvPosition.x+=gL.x*hW;mvPosition.z+=gL.y*hW;mvPosition.y-=transformed.y*instanceMatrix[1].y*0.3*min(1.,gm);}\n#endif\nmvPosition=modelViewMatrix*mvPosition;\ngl_Position=projectionMatrix*mvPosition;');
+  sh.vertexShader='uniform float gTime;uniform float gWind;uniform vec4 gPush[16];\n'+sh.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n float hgt=uv.y; vec4 ip=instanceMatrix*vec4(0.,0.,0.,1.); float ph=ip.x*0.37+ip.z*0.21; transformed.x+=hgt*hgt*(sin(gTime*2.1+ph)*0.08+0.05)*gWind; transformed.z+=hgt*hgt*cos(gTime*1.7+ph*1.3)*0.05*gWind;')};
  const im=new THREE.InstancedMesh(grassGeo(),m,60000);im.count=0;im.frustumCulled=false;im.receiveShadow=true;im.instanceColor=new THREE.InstancedBufferAttribute(new Float32Array(60000*3),3);scene.add(im);GRASS.mesh=im}
 function satPix(k,t){if(GRASS.pix.has(k))return GRASS.pix.get(k);const img=t.m.material.map&&t.m.material.map.image;if(!img||!img.width)return null;try{const c=document.createElement('canvas');c.width=c.height=128;const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(img,0,0,128,128);const d=x.getImageData(0,0,128,128).data;GRASS.pix.set(k,d);return d}catch(e){GRASS.pix.set(k,false);return false}}
 function vegAt(lat,lon){let best=null,bz=-1;for(const [k,t] of SAT.tiles){const [w,n,e,s]=t.ll;if(lon<w||lon>e||lat>n||lat<s)continue;const z=t._z??(t._z=+k.split('_')[0]||+(k.match(/\d+/)||[0])[0]);if(z>bz&&t.m.material.map){bz=z;best=[k,t]}}if(!best)return null;
@@ -13942,9 +13946,20 @@ float PCSSsun(sampler2D sm,vec4 sc){float z=sc.z;float bs=0.,bn=0.;
     the lean of every clump lives in two flat arrays (this used to make one small object per clump, a Set and two array
     copies every frame, about 0.3 MB of garbage per frame) */
  let ver=-1,mesh=null,O=null,LX=null,LZ=null,BENT=null,nBent=0;const SRC=[];
+ /* GPU lean feed: the ride + the 3 nearest moving cars within 60 m, each with its position now and 0.1/0.2/0.35 s ago; the trail weights
+    follow how far the old per-clump lean (6 % per frame) had relaxed by then */
+ const HIST=new WeakMap(),AGES=[0,0.1,0.2,0.35],WT=[1,0.69,0.48,0.27];
+ function at(o,age,now){const h=HIST.get(o);if(!h||!h.length)return null;const t=now-age;for(let i=h.length-1;i>=0;i--)if(h[i][0]<=t)return h[i];return h[0]}
+ function feed(g){const U=GRASS.uni.push.value,now=performance.now()/1000,e=g.ego,list=[[e,e.v||0]];const cand=[];
+  for(const ag of g.agents)if(ag.mesh&&ag.v>3){const dx=ag.mesh.position.x-e.x,dz=ag.mesh.position.z-e.z,d2=dx*dx+dz*dz;if(d2<3600)cand.push([ag,d2])}
+  cand.sort((a,b)=>a[1]-b[1]);for(let i=0;i<cand.length&&i<3;i++)list.push([cand[i][0],cand[i][0].v]);
+  let n=0;for(const [o,v] of list){const p=o.mesh?o.mesh.position:o;let h=HIST.get(o);if(!h)HIST.set(o,h=[]);h.push([now,p.x,p.z]);while(h.length>2&&now-h[1][0]>0.5)h.shift();
+   const k=Math.min(1,0.25+(v||0)/20)*0.9;let lx=1e9,lz=1e9;for(let j=0;j<4;j++){const q=j?at(o,AGES[j],now):[now,p.x,p.z];if(!q||(q[1]-lx)**2+(q[2]-lz)**2<0.25)continue;lx=q[1];lz=q[2];U[n++].set(q[1],q[2],k*WT[j],0)}} /* a trail point within 0.5 m of the last adds nothing new: standing still must not bend harder */
+  for(;n<16;n++)U[n].set(0,0,0,0)}
  MODS.push({id:'gfx100f',
   start(){ver=-1;mesh=null;nBent=0},
   frame(){const g=typeof game!=='undefined'&&game;if(!g||!g.route||!g.ego||typeof GRASS==='undefined')return;const im=GRASS.mesh;if(!im||!im.visible)return;
+   if(GRASS.gpuLean&&GRASS.uni.push&&!window.__GPU){feed(g);return} /* WebGL: the grass shader bends itself from these uniforms */
    const A=im.instanceMatrix,a=A.array,n=im.count,n16=n*16;
    if(im!==mesh||A.version!==ver||!O||O.length<n16||BENT.length<n){ /* rebuilt by the game: its new matrices are the originals */
     if(!O||O.length<n16||BENT.length<n){const cap=Math.min(a.length/16|0,Math.ceil(n*1.25)+64);O=new Float32Array(cap*16);LX=new Float32Array(cap);LZ=new Float32Array(cap);BENT=new Uint8Array(cap)}else{LX.fill(0);LZ.fill(0);BENT.fill(0)}
