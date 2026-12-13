@@ -486,7 +486,9 @@ renderer.setPixelRatio(Q.pr);
 function adaptQuality(rdt){Q.fps=lerp(Q.fps,1/Math.max(rdt,1e-3),0.05);Q.t+=rdt;if(Q.t<1.5)return;Q.t=0;
  if(GPU_MODE&&FPSCAP.hz)return; /* capped WebGPU: 99zz scales resolution by measured GPU time instead */
  const lo=GPU_MODE&&FPSCAP.hz?FPSCAP.hz*0.85:48,hi=GPU_MODE&&FPSCAP.hz?FPSCAP.hz*0.97:58; /* WebGPU is frame-capped: aim for the cap, not 48–58 fps */
- if(Q.fps<lo&&Q.pr>Q.minPR){Q.pr=Math.max(Q.minPR,Q.pr-0.25); /* never below native 1:1 pixels */renderer.setPixelRatio(Q.pr);resize()}
+ const floor=Q.slow>=3?Math.min(Q.minPR,devicePixelRatio*0.75):Q.minPR; /* native 1:1 is the floor until the car has stayed slow there for ~5 s; then it may go down to 75 % (CSS stretches the canvas) */
+ Q.slow=Q.fps<lo&&Q.pr<=Q.minPR+1e-6?(Q.slow||0)+1:Q.fps<lo?(Q.slow||0):0;
+ if(Q.fps<lo&&Q.pr>floor){Q.pr=Math.max(floor,Q.pr-0.25);renderer.setPixelRatio(Q.pr);resize()}
  else if(Q.fps>hi&&Q.pr<Q.maxPR){Q.pr=Math.min(Q.maxPR,Q.pr+0.125);renderer.setPixelRatio(Q.pr);resize()}}
 renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
 renderer.outputEncoding=THREE.sRGBEncoding;
@@ -3488,7 +3490,7 @@ let lastT=performance.now(),uiT=0,scrT=0,tileT=0,spawnT=0;
    near 1 GB); WebGL defaults to uncapped. localStorage fpsCap = '30' | '60' | '0' (off) overrides. */
 const FPSCAP={last:0,hz:(()=>{let v=null;try{v=localStorage.getItem('fpsCap')}catch(e){}if(v!==null&&v!=='')return +v||0;return window.__GPU?120:0})()};
 function step(){
- requestAnimationFrame(step);window.__FRN=(window.__FRN|0)+1;if(window.cvRect){const el=document.getElementById('cvCam');if(el)cvRect(el)}if(FPSCAP.hz){const t=performance.now();if(t-FPSCAP.last<1000/FPSCAP.hz-3){if(FPSCAP.idle)try{FPSCAP.idle()}catch(e){}return}FPSCAP.last=t}modCall('frame');try{riderView()}catch(e){}
+ requestAnimationFrame(step);window.__FRN=(window.__FRN|0)+1;if(window.cvRect){const el=document.getElementById('cvCam'),w=document.getElementById('cvWrap');window.__cvHid=!!w&&(w.style.display==='none'||getComputedStyle(w).visibility==='hidden');if(el)cvRect(el)} /* panel visibility and size read once, before this frame changes the page */if(FPSCAP.hz){const t=performance.now();if(t-FPSCAP.last<1000/FPSCAP.hz-3){if(FPSCAP.idle)try{FPSCAP.idle()}catch(e){}return}FPSCAP.last=t}modCall('frame');try{riderView()}catch(e){}
  const now=performance.now();const rawDt=Math.min(0.5,(now-lastT)/1000);let rdt=Math.min(0.1,rawDt);lastT=now;
  if(!game||!game.route){if(!game)showroom(rdt);renderer.render(scene,camera);return}
  const G=game,e=G.ego,spec=G.spec;
@@ -5344,9 +5346,9 @@ function updateProtest(dt,rdt){const G=game,P=G.protest;if(!P)return;const t=per
     gl_FragColor=vec4(c,1.);}`}); /* perception blit: tone-map + sRGB here (the render target is linear), or night-vision / ironbow thermal for the Predictacar's vision modes */bscene.add(new THREE.Mesh(new THREE.PlaneGeometry(2,2),bmat));
  /* cvRect: the perception panels are measured every frame, and reading a size forces a layout. Cache the rectangle for 250 ms per element (a resize shows within a quarter second). */
 const _cvRc={el:null,t:0,r:null};window.cvRect=function(el){const now=window.__FRN|0;if(_cvRc.el!==el||!_cvRc.r||now!==_cvRc.t){ /* once per frame: step() reads it first thing, while the last paint's layout is still clean, instead of after this frame's text writes forced a fresh layout */ /* re-read every frame: the status lines above the camera change height (satellite mode) and a stale rect left the image offset */_cvRc.el=el;_cvRc.t=now;_cvRc.r=el.getBoundingClientRect()}return _cvRc.r};
-const CVEVERY=(()=>{try{return Math.max(1,Math.min(6,+localStorage.getItem('cvEvery')||2))}catch(e){return 2}})();
-window.renderPerception=function(){const G=game;if(!G||!G.route)return;const area=document.getElementById('cvCam');if(!area)return;const wrap=document.getElementById('cvWrap');if(wrap&&(getComputedStyle(wrap).visibility==='hidden'||wrap.style.display==='none'))return; /* hidden (photo mode etc.) */const r=cvRect(area);if(r.width<10||r.height<10)return;
-  const t=tier(),every=CVEVERY /* the scene behind the panel is redrawn every 2nd frame (the picture is still pasted, and its overlay drawn, every frame): a full scene pass for a ~220 px panel cost ~3 ms and ~0.3 MB of garbage per frame. localStorage cvEvery='1' restores every frame */,scale=t==='ultra'?0.85:1,dpr=renderer.getPixelRatio(),W=Math.max(64,Math.round(r.width*dpr*scale)),H=Math.max(36,Math.round(r.height*dpr*scale));
+const CVSET=(()=>{try{return +localStorage.getItem('cvEvery')||0}catch(e){return 0}})(),CVEVERY=Math.max(1,Math.min(6,CVSET||2));
+window.renderPerception=function(){const G=game;if(!G||!G.route)return;const area=document.getElementById('cvCam');if(!area)return;if(window.__cvHid)return; /* hidden (photo mode etc.): checked once per frame in step() */const r=cvRect(area);if(r.width<10||r.height<10)return;
+  const t=tier(),every=CVSET?CVEVERY:(typeof Q!=='undefined'&&Q.fps<40?3:CVEVERY) /* struggling and no explicit cvEvery: redraw the panel's scene every 3rd frame *//* the scene behind the panel is redrawn every 2nd frame (the picture is still pasted, and its overlay drawn, every frame): a full scene pass for a ~220 px panel cost ~3 ms and ~0.3 MB of garbage per frame. localStorage cvEvery='1' restores every frame */,scale=t==='ultra'?0.85:1,dpr=renderer.getPixelRatio(),W=Math.max(64,Math.round(r.width*dpr*scale)),H=Math.max(36,Math.round(r.height*dpr*scale));
   if(!rt||rt.width!==W||rt.height!==H){if(rt)rt.dispose();rt=new THREE.WebGLRenderTarget(W,H,{samples:0});bmat.uniforms.map.value=rt.texture;fr=0}
   const realRender=renderer.render;fr++;{const cf=t==='ultra'?600:300;if(cvCam.far>cf){cvCam.far=cf;cvCam.updateProjectionMatrix()}} /* perception view: nothing past 300 m (cuts draw calls); Ultra sees 600 m (it was unlimited: ~200 more draws per pass for things a pixel wide in a ~220 px panel) */
   if(fr%every===1||every===1){const au=renderer.shadowMap.autoUpdate;renderer.shadowMap.autoUpdate=false;const prev=renderer.getRenderTarget();
@@ -7422,7 +7424,7 @@ nwr["man_made"~"^(tower|lighthouse)$"]["name"](${bb});
  MODS.push({id:'sensorviews',
   start(){ui();V.pts=[]},
   sim(dt){if(V.mode!=='lidar')return;V.sweepT-=dt;if(V.sweepT<0){V.sweepT=0.1;try{sweep()}catch(e){}}},
-  preRender(){const G=game;if(!G||!G.route||!G.ego||!V.ov)return;const cam=document.getElementById('cvCam'),r=cvRect(cam),dpr=devicePixelRatio,W=Math.round(r.width*dpr),H=Math.round(r.height*dpr);if(V.ov.width!==W||V.ov.height!==H){V.ov.width=W;V.ov.height=H}const x=V.ov.getContext('2d');
+  preRender(){const G=game;if(!G||!G.route||!G.ego||!V.ov||window.__cvHid)return;const cam=document.getElementById('cvCam'),r=cvRect(cam),dpr=devicePixelRatio,W=Math.round(r.width*dpr),H=Math.round(r.height*dpr);if(V.ov.width!==W||V.ov.height!==H){V.ov.width=W;V.ov.height=H}const x=V.ov.getContext('2d');
    V.frame=(V.frame||0)+1;if(V.frame%({ultra:3,high:5,low:8}[window.GFX?GFX.get():'high']||5))return;x.clearRect(0,0,W,H);let dets=[];try{dets=detections()}catch(e){}
    if(V.mode==='lidar'&&!(sensorsOf().lidar)){x.fillStyle='#02060a';x.fillRect(0,0,W,H);x.fillStyle='#9fe';x.font=`${11*dpr}px system-ui`;x.fillText('This car has no lidar',10*dpr,20*dpr)}else if(V.mode==='radar'&&!(sensorsOf().radar)){x.fillStyle='#020a06';x.fillRect(0,0,W,H);x.fillStyle='#9fe';x.font=`${11*dpr}px system-ui`;x.fillText('This car has no radar',10*dpr,20*dpr)}else if(V.mode==='lidar')drawLidar(x,W,H);else if(V.mode==='radar')drawRadar(x,W,H,dets);else{if(V.heat)drawHeat(x,W,H,dets);drawLabels(x,W,H,dets)}}});
 })();
