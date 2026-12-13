@@ -165,6 +165,11 @@ button:disabled{opacity:.4;cursor:not-allowed}
 
 <script>
 /* Intl.DateTimeFormat construction is slow (tens of microseconds) and several clocks ran it every frame: reuse one formatter per locale+options */
+/* Same-text writes: dashboards set textContent every frame (several panels ~60x a second) even when nothing changed, and each write
+   invalidates layout. Skip a write that would leave the element exactly as it is: a single text node already holding that text. */
+{const d=Object.getOwnPropertyDescriptor(Node.prototype,'textContent');if(d&&d.set&&d.get)Object.defineProperty(Node.prototype,'textContent',{configurable:true,enumerable:d.enumerable,get:d.get,
+ set(v){const c=this.firstChild;if(c&&c===this.lastChild&&c.nodeType===3&&this.nodeType===1&&c.data===String(v??''))return;d.set.call(this,v)}})}
+var _SZV=null,_UPY=null; /* scratch Vector2 for renderer.getSize in per-frame code */
 const _DTF=new Map();function DTF(loc,o){const k=loc+JSON.stringify(o||{});let f=_DTF.get(k);if(!f){f=new Intl.DateTimeFormat(loc,o);_DTF.set(k,f)}return f}
 </script>
 <script>
@@ -1369,7 +1374,7 @@ function* buildTileGen(key){
  const data=RAW.get(key),T={key,group:new THREE.Group(),ways:[],peds:[],ids:[],lamps:[],signals:[]};BT.T=T;
  const bRoad=new Buf(),bRoad2=new Buf(),bPath=new Buf(),bY=new Buf(),bW=new Buf(),bB=new Buf(),bR=new Buf(),bG=new Buf(),bWa=new Buf();MK.red=new Buf();MK.dec=new Buf();
  const trees=[];const bio=game.bio;const nodeWays=new Map();
- const BC={bio,walls:new Map(),roofs:new Map(),parapet:new Buf(),canopy:new Buf(),storeIds:new Set(),group:T.group},bRecs=[],partRings=[],pois=[];const SFBT=data.sfb||SFB.get(key)||null;const BROADS=tileRoads(key),RQ=roadIndex(BROADS);CUR_RQ=RQ;CUR_RQG=roadIndex(BROADS.filter(w=>!w.bridge)); /* ground-level roads only: piers must clear these */T.missing=neighbourKeys(key).filter(k=>!RAW.has(k));
+ const BC={bio,walls:new Map(),roofs:new Map(),parapet:new Buf(),canopy:new Buf(),storeIds:new Set(),group:T.group},bRecs=[],partRings=[],pois=[];const SFBT=data.sfb||SFB.get(key)||null;const BROADS=tileRoads(key),RQ=roadIndex(BROADS);CUR_RQ=RQ;if(typeof GRASS!=='undefined'&&!GRASS.rq.has(key)){GRASS.rq.set(key,RQ);if(GRASS.rq.size>40)GRASS.rq.delete(GRASS.rq.keys().next().value)} /* the same index grass and the planner's roadQAt would build again */CUR_RQG=roadIndex(BROADS.filter(w=>!w.bridge)); /* ground-level roads only: piers must clear these */T.missing=neighbourKeys(key).filter(k=>!RAW.has(k));
  for(const el of data.elements){if(performance.now()>BT_DEADLINE)yield;const t=el.tags||{};if(el.type==='way'&&el.geometry&&t['building:part']&&t['building:part']!=='no')partRings.push(el.geometry.map(p=>[toX(p.lon),toZ(p.lat)]));if(el.type==='node'&&t.name&&(t.shop||t.amenity||t.tourism))pois.push({x:toX(el.lon),z:toZ(el.lat),name:t.brand||t.name,shop:!!t.shop||/restaurant|cafe|fast_food|bank|pharmacy|bar|pub|ice_cream/.test(t.amenity||'')})}
  // mark buildings that contain a shop/restaurant POI (storefront ground floor)
  for(const el of data.elements){if(performance.now()>BT_DEADLINE)yield;if(el.type==='way'&&el.geometry&&(el.tags||{}).building){const ring=el.geometry.map(p=>[toX(p.lon),toZ(p.lat)]);if(pois.some(p=>p.shop&&pip([p.x,p.z],ring)))BC.storeIds.add(el.id)}}const roadBufs=new Map(),bWall=new Buf(),bPier=new Buf(),bCurb=new Buf();const rb=k=>{if(!roadBufs.has(k))roadBufs.set(k,new Buf());return roadBufs.get(k)};
@@ -3211,8 +3216,10 @@ function animDog(D,ph,speed,sniff,t){const d=D.userData.dog,trot=Math.min(1,spee
  const wag=Math.sin(t*(sniff?18:11)),base=d.B.tail==='curl'?1.9:d.B.tail==='up'?1.0:0.35;d.segs.forEach((s,k)=>{s.rotation.y=wag*(0.35+k*0.12);s.rotation.z=k===0?base:d.B.tail==='curl'?0.6:-0.12})}
 const LEASHSEG=new THREE.CylinderGeometry(0.009,0.009,1,5);
 function makeLeash(color){const m=new THREE.MeshStandardMaterial({color,roughness:0.6}),g=new THREE.Group();for(let k=0;k<10;k++)g.add(new THREE.Mesh(LEASHSEG,m));return g}
-function updateLeash(L,A,B,slack){const up=new THREE.Vector3(0,1,0),pts=[];const d=A.distanceTo(B);for(let k=0;k<=10;k++){const t=k/10,p=A.clone().lerp(B,t);p.y-=Math.sin(t*Math.PI)*slack;pts.push(p)}
- L.children.forEach((c,k)=>{const a=pts[k],b=pts[k+1],v=b.clone().sub(a),l=v.length()||1e-3;c.position.copy(a).add(b).multiplyScalar(0.5);c.scale.set(1,l,1);c.quaternion.setFromUnitVectors(up,v.divideScalar(l))})}
+const _LSH={up:null,a:null,b:null,v:null};
+function updateLeash(L,A,B,slack){const S=_LSH;if(!S.up){S.up=new THREE.Vector3(0,1,0);S.a=new THREE.Vector3();S.b=new THREE.Vector3();S.v=new THREE.Vector3()} /* scratch vectors: this ran per dog per frame and made 22 */
+ const pt=(k,o)=>{const t=k/10;o.copy(A).lerp(B,t);o.y-=Math.sin(t*Math.PI)*slack;return o};
+ L.children.forEach((c,k)=>{const a=pt(k,S.a),b=pt(k+1,S.b),v=S.v.copy(b).sub(a),l=v.length()||1e-3;c.position.copy(a).add(b).multiplyScalar(0.5);c.scale.set(1,l,1);c.quaternion.setFromUnitVectors(S.up,v.divideScalar(l))})}
 /* slobber: little drips fly off the tongue tip at speed and arc away under gravity */
 const SLOB={pool:[],live:[]};
 function slobber(d,dt,wind){if(wind>0.35&&Math.random()<dt*wind*3){let m=SLOB.pool.pop();if(!m){m=new THREE.Mesh(new THREE.SphereGeometry(0.012,6,4),new THREE.MeshStandardMaterial({color:0xdfe8f0,roughness:0.05,metalness:0.1,transparent:true,opacity:0.8}))}
@@ -3481,7 +3488,7 @@ let lastT=performance.now(),uiT=0,scrT=0,tileT=0,spawnT=0;
    near 1 GB); WebGL defaults to uncapped. localStorage fpsCap = '30' | '60' | '0' (off) overrides. */
 const FPSCAP={last:0,hz:(()=>{let v=null;try{v=localStorage.getItem('fpsCap')}catch(e){}if(v!==null&&v!=='')return +v||0;return window.__GPU?120:0})()};
 function step(){
- requestAnimationFrame(step);if(FPSCAP.hz){const t=performance.now();if(t-FPSCAP.last<1000/FPSCAP.hz-3){if(FPSCAP.idle)try{FPSCAP.idle()}catch(e){}return}FPSCAP.last=t}modCall('frame');try{riderView()}catch(e){}
+ requestAnimationFrame(step);window.__FRN=(window.__FRN|0)+1;if(window.cvRect){const el=document.getElementById('cvCam');if(el)cvRect(el)}if(FPSCAP.hz){const t=performance.now();if(t-FPSCAP.last<1000/FPSCAP.hz-3){if(FPSCAP.idle)try{FPSCAP.idle()}catch(e){}return}FPSCAP.last=t}modCall('frame');try{riderView()}catch(e){}
  const now=performance.now();const rawDt=Math.min(0.5,(now-lastT)/1000);let rdt=Math.min(0.1,rawDt);lastT=now;
  if(!game||!game.route){if(!game)showroom(rdt);renderer.render(scene,camera);return}
  const G=game,e=G.ego,spec=G.spec;
@@ -3490,9 +3497,9 @@ function step(){
   let sdt=rawDt*(busy?Math.min(G.scale,G.soc<0.2?1:3):ff?Math.max(G.scale,60):G.scale);const n=Math.min(2500,Math.ceil(sdt/0.05));const dt=sdt/n;
   for(let k=0;k<n;k++){G.simTime+=dt;modCall('sim',dt);
    // lead vehicle on route
-   const latOf=a=>(a.off??1.85)+(a.offAdd||0),egoLat=e.off??laneOffsetAt(routeLLnh(e.s)[2]);const routeAg=G.agents.filter(a=>a.kind==='route'&&a.s>e.s&&Math.abs(latOf(a)-egoLat)<2.7).sort((a,b)=>a.s-b.s); /* lane-aware: only cars in (or straddling) our lane are leads */
+   const latOf=a=>(a.off??1.85)+(a.offAdd||0),egoLat=e.off??laneOffsetAt(routeLLnh(e.s)[2]);let lead0=null;for(const a of G.agents)if(a.kind==='route'&&a.s>e.s&&Math.abs(latOf(a)-egoLat)<2.7&&(!lead0||a.s<lead0.s))lead0=a; /* lane-aware: only cars in (or straddling) our lane are leads; the nearest one (one pass, no array + sort per substep) */
    // ambient cars crossing directly in front of ego act as obstacles
-   let obst=routeAg[0]||null;
+   let obst=lead0;
    const fx=Math.cos(e.head),fz=-Math.sin(e.head);
    for(const a of G.agents){if(a.kind!=='way')continue;const dx=a.x-e.x,dz=a.z-e.z,f=dx*fx+dz*fz,l=Math.abs(-dx*fz+dz*fx);if(f>2&&f<30&&l<2.6){const vs=a.v*(Math.cos(a.head)*fx-Math.sin(a.head)*fz);const cand={s:e.s+f,v:Math.max(0,vs),spec:a.spec};if(!obst||cand.s<obst.s)obst=cand}}
    if(CHAOS.on){for(const a of CHAOS.cars){const dx=a.x-e.x,dz=a.z-e.z,f=dx*fx+dz*fz;if(f<2||f>35)continue;const l=Math.abs(-dx*fz+dz*fx);if(l<2.8){const vs=a.v*(Math.cos(a.head)*fx-Math.sin(a.head)*fz);const cand={s:e.s+f,v:Math.max(0,vs),spec:CHAOS.spec};if(!obst||cand.s<obst.s)obst=cand}}
@@ -3519,7 +3526,7 @@ function step(){
    const sPrev=e.s,routeRef=G.route;if(!e.loose){G.status=plan(e,dt,obst,true);modCall('postPlan',dt,obst)}else{e.v=0;e.acc=0}
    if(!G.tow){const E=ES(),P=powerW(E,e.v,e.acc||0,e.grade||0);G.energy=Math.max(0,G.energy-P*dt);G.usedJ+=P*dt;if(routeRef===G.route&&e.s>sPrev)G.expJ=(G.expJ||0)+energyBetween0(G.route,sPrev,e.s);G.odo+=e.v*dt;G.soc=G.energy/capJ(E);
     if(G.energy<=0){e.v=Math.max(0,e.v-3*dt);G.status=E.ice?'Out of fuel · coasting to a stop':'Battery depleted · coasting to a stop';if(e.v<0.1){e.v=0;startTow()}}}
-   {const allR=G.agents.filter(a=>a.kind==='route'&&!a.loose).sort((a,b)=>a.s-b.s),egoLead={s:e.s,v:e.v,spec:G.spec};
+   {const allR=G._allR||(G._allR=[]);allR.length=0;for(const a of G.agents)if(a.kind==='route'&&!a.loose){let j=allR.length;while(j>0&&allR[j-1].s>a.s){allR[j]=allR[j-1];j--}allR[j]=a} /* reused buffer, stable insertion sort: no two arrays per physics substep */const egoLead={s:e.s,v:e.v,spec:G.spec};
     const lat=a=>(a.off??1.85)+(a.offAdd||0),eL=e.off??1.85;allR.forEach((a,i)=>{let nx=null;for(let j=i+1;j<allR.length;j++)if(Math.abs(lat(allR[j])-lat(a))<2.7){nx=allR[j];break}plan(a,dt,a.s<e.s&&(!nx||nx.s>e.s)&&Math.abs(lat(a)-eL)<2.7?egoLead:nx,false)})} /* cars behind the ride follow it too */
    for(const a of G.agents)if(a.kind==='oncoming'&&!a.loose){if(window.ONC_HOOK){try{ONC_HOOK(a,dt)}catch(err){}}a.s-=a.v*dt}
    for(let i=G.agents.length-1;i>=0;i--){const a=G.agents[i];if(a.kind==='oncoming'&&!a.loose&&routeOnewayAt(Math.max(0,a.s))){scene.remove(a.mesh);G.agents.splice(i,1)}} /* divided highway: the other carriageway isn't ours to drive on */
@@ -3560,7 +3567,7 @@ function step(){
    const q2=wayPos(p.w,D.s,1.0*p.dir+D.lat*p.dir);D.x=q2[0];D.z=q2[1];const moving=Math.abs(v);const hd2=Math.atan2(-q2[3]*p.dir,q2[2]*p.dir)+(D.sniffing?Math.sin(t*1.3)*0.6:0);
    D.mesh.position.set(q2[0],groundY(q2[0],q2[1])+(p.w.sidewalk?0.16:0),q2[1]);let dh=hd2-D.mesh.rotation.y;dh=Math.atan2(Math.sin(dh),Math.cos(dh));D.mesh.rotation.y+=dh*Math.min(1,dt2*6);
    D.ph+=dt2*(moving/Math.max(0.25,D.B.leg*D.B.bl*9)+ (moving>0.05?2:0));animDog(D.mesh,D.ph,moving,D.sniffing&&moving<0.1,t);D.mesh.visible=p.mesh.visible!==false;
-   const A=new THREE.Vector3();D.hand.getWorldPosition(A);const d=D.mesh.userData.dog,Bp=new THREE.Vector3(d.B.bl*0.5,d.by+d.B.g*0.9,0).multiplyScalar(d.sz).applyAxisAngle(new THREE.Vector3(0,1,0),D.mesh.rotation.y).add(D.mesh.position);
+   const A=D._vA||(D._vA=new THREE.Vector3());D.hand.getWorldPosition(A);const d=D.mesh.userData.dog,Bp=(D._vB||(D._vB=new THREE.Vector3())).set(d.B.bl*0.5,d.by+d.B.g*0.9,0).multiplyScalar(d.sz).applyAxisAngle(_UPY||(_UPY=new THREE.Vector3(0,1,0)),D.mesh.rotation.y).add(D.mesh.position);
    const len=Math.hypot(A.x-Bp.x,A.y-Bp.y,A.z-Bp.z);updateLeash(D.leash,A,Bp,Math.max(0.02,(2.3-len)*0.35))}}
  // turn signals from maneuvers
  const R=G.route;let ns=null;for(const st of R.steps){if(st.s>e.s-8){ns=st;if(st.s>e.s+2||st.type!=='depart')break}}
@@ -5336,7 +5343,7 @@ function updateProtest(dt,rdt){const G=game,P=G.protest;if(!P)return;const t=per
     else{float l=dot(c,vec3(.3,.59,.11));c=ironbow(l*1.15);}
     gl_FragColor=vec4(c,1.);}`}); /* perception blit: tone-map + sRGB here (the render target is linear), or night-vision / ironbow thermal for the Predictacar's vision modes */bscene.add(new THREE.Mesh(new THREE.PlaneGeometry(2,2),bmat));
  /* cvRect: the perception panels are measured every frame, and reading a size forces a layout. Cache the rectangle for 250 ms per element (a resize shows within a quarter second). */
-const _cvRc={el:null,t:0,r:null};window.cvRect=function(el){const now=performance.now();if(_cvRc.el!==el||!_cvRc.r||now-_cvRc.t>0){ /* re-read every frame: the status lines above the camera change height (satellite mode) and a stale rect left the image offset */_cvRc.el=el;_cvRc.t=now;_cvRc.r=el.getBoundingClientRect()}return _cvRc.r};
+const _cvRc={el:null,t:0,r:null};window.cvRect=function(el){const now=window.__FRN|0;if(_cvRc.el!==el||!_cvRc.r||now!==_cvRc.t){ /* once per frame: step() reads it first thing, while the last paint's layout is still clean, instead of after this frame's text writes forced a fresh layout */ /* re-read every frame: the status lines above the camera change height (satellite mode) and a stale rect left the image offset */_cvRc.el=el;_cvRc.t=now;_cvRc.r=el.getBoundingClientRect()}return _cvRc.r};
 const CVEVERY=(()=>{try{return Math.max(1,Math.min(6,+localStorage.getItem('cvEvery')||2))}catch(e){return 2}})();
 window.renderPerception=function(){const G=game;if(!G||!G.route)return;const area=document.getElementById('cvCam');if(!area)return;const wrap=document.getElementById('cvWrap');if(wrap&&(getComputedStyle(wrap).visibility==='hidden'||wrap.style.display==='none'))return; /* hidden (photo mode etc.) */const r=cvRect(area);if(r.width<10||r.height<10)return;
   const t=tier(),every=CVEVERY /* the scene behind the panel is redrawn every 2nd frame (the picture is still pasted, and its overlay drawn, every frame): a full scene pass for a ~220 px panel cost ~3 ms and ~0.3 MB of garbage per frame. localStorage cvEvery='1' restores every frame */,scale=t==='ultra'?0.85:1,dpr=renderer.getPixelRatio(),W=Math.max(64,Math.round(r.width*dpr*scale)),H=Math.max(36,Math.round(r.height*dpr*scale));
@@ -5346,7 +5353,7 @@ window.renderPerception=function(){const G=game;if(!G||!G.route)return;const are
    renderer.render=function(sc,cam){if(cam===cvCam){renderer.setRenderTarget(rt);renderer.setScissorTest(false);renderer.setViewport(0,0,W/dpr,H/dpr); /* setViewport multiplies by the pixel ratio: at low quality (0.75×) W,H filled only 3/4 of the target */const rr=(a,b)=>realRender.call(renderer,a,b);if(window.THERMAL)THERMAL.render(rr,sc,cam);else rr(sc,cam);renderer.setRenderTarget(prev)}else realRender.call(renderer,sc,cam)};
    try{_rp()}finally{renderer.render=realRender;renderer.shadowMap.autoUpdate=au}}
   else{renderer.render=function(sc,cam){if(cam!==cvCam)realRender.call(renderer,sc,cam)};try{_rp()}finally{renderer.render=realRender}} /* overlay only */
-  bmat.uniforms.mode.value=window.THERMAL?THERMAL.shaderMode():0;bmat.uniforms.t.value=performance.now()/1000%100;const cw=renderer.domElement.clientWidth||innerWidth,k=renderer.getSize(new THREE.Vector2()).x/cw,y=(innerHeight-r.bottom)*k; /* low quality draws the canvas below window size and CSS stretches it: place the panel in canvas pixels */renderer.setScissorTest(true);renderer.setViewport(r.left*k,y,r.width*k,r.height*k);renderer.setScissor(r.left*k,y,r.width*k,r.height*k);const ac=renderer.autoClear;renderer.autoClear=false;renderer.render(bscene,bcam);renderer.autoClear=ac;renderer.setScissorTest(false);const sz=renderer.getSize(new THREE.Vector2());renderer.setViewport(0,0,sz.x,sz.y)};
+  bmat.uniforms.mode.value=window.THERMAL?THERMAL.shaderMode():0;bmat.uniforms.t.value=performance.now()/1000%100;const cw=renderer.domElement.clientWidth||innerWidth,k=renderer.getSize(_SZV||(_SZV=new THREE.Vector2())).x/cw,y=(innerHeight-r.bottom)*k; /* low quality draws the canvas below window size and CSS stretches it: place the panel in canvas pixels */renderer.setScissorTest(true);renderer.setViewport(r.left*k,y,r.width*k,r.height*k);renderer.setScissor(r.left*k,y,r.width*k,r.height*k);const ac=renderer.autoClear;renderer.autoClear=false;renderer.render(bscene,bcam);renderer.autoClear=ac;renderer.setScissorTest(false);const sz=renderer.getSize(_SZV||(_SZV=new THREE.Vector2()));renderer.setViewport(0,0,sz.x,sz.y)};
  /* ---------- 3. shadow map cadence ---------- */
  let sf=0;
  /* new tiles: reveal their meshes a few per frame so GPU uploads are spread out instead of one long hitch */
@@ -13151,7 +13158,7 @@ float PCSSsun(sampler2D sm,vec4 sc){float z=sc.z;float bs=0.,bn=0.;
  let vp=[0,0,innerWidth,innerHeight];const SV=renderer.setViewport.bind(renderer);renderer.setViewport=(x,y,w,h,...r)=>{if(x&&x.isVector4)vp=[x.x,x.y,x.z,x.w];else vp=[x,y,w,h];return SV(x,y,w,h,...r)};
  const pipRT=new Map(),pipCam=new THREE.OrthographicCamera(-1,1,1,-1,0,1),pipScene=new THREE.Scene(),pipMat=new THREE.MeshBasicNodeMaterial({depthTest:false,depthWrite:false}),pipQuad=new THREE.Mesh(new THREE.PlaneGeometry(2,2),pipMat);pipQuad.frustumCulled=false;pipQuad.visible=false;const pipQs=new Map();
  function pipQ(tex){let q=pipQs.get(tex);if(!q){const m=new THREE.MeshBasicNodeMaterial({depthTest:false,depthWrite:false,side:THREE.DoubleSide});m.map=tex;q=new THREE.Mesh(pipQuad.geometry.clone(),m); /* own geometry: sharing the untextured quad's left its vertex layout without UVs, and WebGPU rejected the whole pass every frame ('vertex buffer slot 2 not set') */q.scale.y=-1;q.frustumCulled=false;pipScene.add(q);pipQs.set(tex,q)}return q}pipQuad.scale.y=-1;pipMat.side=THREE.DoubleSide; /* offscreen images come out upside down */pipScene.add(pipQuad);
- function paste(tex){const [x,y0,w,h]=vp,ac=renderer.autoClear,y=renderer.getSize(new THREE.Vector2()).y-y0-h; /* callers give WebGL's bottom-up y; WebGPU counts from the top */const q=pipQ(tex);for(const ch of pipScene.children)ch.visible=ch===q; /* one material per panel image: swapping one material's map every frame rebuilt it every frame (and leaked) */SV(x,y,w,h);SS(false);renderer.autoClear=false;try{R0(pipScene,pipCam)}finally{renderer.autoClear=ac;SS(scis)}}
+ function paste(tex){const [x,y0,w,h]=vp,ac=renderer.autoClear,y=renderer.getSize(_SZV||(_SZV=new THREE.Vector2())).y-y0-h; /* callers give WebGL's bottom-up y; WebGPU counts from the top */const q=pipQ(tex);for(const ch of pipScene.children)ch.visible=ch===q; /* one material per panel image: swapping one material's map every frame rebuilt it every frame (and leaked) */SV(x,y,w,h);SS(false);renderer.autoClear=false;try{R0(pipScene,pipCam)}finally{renderer.autoClear=ac;SS(scis)}}
  /* a panel that blits its own offscreen image with a GLSL quad (the perception camera): paste that image instead */
  function blitTex(sc){let t=null;sc.traverse(o=>{const u=!t&&o.isMesh&&o.material&&o.material.uniforms;if(u&&u.map&&u.map.value&&u.map.value.isTexture)t=u.map.value});return t}
  function pip(sc,cam){const pr=renderer.getPixelRatio(),[x,y,w,h]=vp,W=Math.max(1,Math.round(w*pr)),H=Math.max(1,Math.round(h*pr)),key=sc.id+':'+cam.id;let rt=pipRT.get(key);
@@ -14060,7 +14067,7 @@ float PCSSsun(sampler2D sm,vec4 sc){float z=sc.z;float bs=0.,bn=0.;
    frame that also redraws the shadow map), only while you are in the driver's seat. The glass was a plain metallic plane with nothing to reflect and showed as a black bar. */
 (function(){
  const W=256,H=64;let rt=null,cam=null,mat=null,glass=null,orig=null,n=0;
- function setup(gl){if(!rt){rt=new THREE.RenderTarget?new THREE.RenderTarget(W,H):new THREE.WebGLRenderTarget(W,H);rt.texture.colorSpace=THREE.SRGBColorSpace;cam=new THREE.PerspectiveCamera(22,W/H,0.3,500); /* 500 m (was 2500): the glass is 64 px tall, anything farther back is a pixel or two, and the long view drew ~150 more objects per mirror pass */
+ function setup(gl){if(!rt){rt=THREE.RenderTarget?new THREE.RenderTarget(W,H):new THREE.WebGLRenderTarget(W,H);rt.texture.colorSpace=THREE.SRGBColorSpace;cam=new THREE.PerspectiveCamera(22,W/H,0.3,500); /* 500 m (was 2500): the glass is 64 px tall, anything farther back is a pixel or two, and the long view drew ~150 more objects per mirror pass */
    mat=new THREE.MeshBasicMaterial({map:rt.texture,toneMapped:false});rt.texture.wrapS=THREE.RepeatWrapping;rt.texture.repeat.x=-1;rt.texture.offset.x=1 /* mirror image */}
   if(glass!==gl){if(glass&&orig)glass.material=orig;glass=gl;orig=gl.material;gl.material=mat}}
  const P=new THREE.Vector3(),Q=new THREE.Quaternion(),B=new THREE.Vector3();
