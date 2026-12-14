@@ -2174,6 +2174,11 @@ function buildCar(spec,colorHex,opts={}){if(spec.gargantua)return buildGargantua
   const sr=new THREE.Sprite(gm);sr.position.set(rx,ry,rz+s*0.05);sr.scale.setScalar(0.3);g.add(sr)}
  g.userData.lights={head,tail,sigL,sigR,gL:glowM[0],gR:glowM[1],sigOff};
  // cladding / arch trims on crossovers & SUVs
+ { /* wheel wells: the body's underside rises around each wheel, and through the gap above the tyre you saw straight through the car
+     (sky, the road beyond). Real cars show a dark liner there. One merged arc per side per axle, outer 42 cm only (never into the cabin) */
+  const wk='well:'+pk;if(!profCache[wk]){const parts=[],wd=0.42;for(const ax of P.axles)for(const sd of [1,-1]){const c=new THREE.CylinderGeometry(P.R+0.012,P.R+0.012,wd,lod?12:22,1,true,Math.PI-1.75,3.5);c.rotateX(Math.PI/2);c.translate(ax,wr,sd*(W/2-0.02-wd/2));parts.push(c);const bk=new THREE.CircleGeometry(P.R+0.012,lod?12:22,-0.26,Math.PI+0.52);bk.translate(ax,wr,sd*(W/2-0.02-wd));parts.push(bk)} /* + the well's inner wall: seen side-on the liner itself is edge-on */
+   profCache[wk]=mergeG(parts);profCache[wk].userData.shared=true;for(const c of parts)c.dispose()}
+  const wm=window._WELLM||(window._WELLM=new THREE.MeshStandardMaterial({color:0x0b0b0c,roughness:0.95,side:THREE.DoubleSide}));const wl=new THREE.Mesh(profCache[wk],wm);wl.castShadow=false;wl.userData.wells=1;g.add(wl)}
  if(md.cladding||spec.style==='suv'){for(const ax of P.axles)for(const s of [1,-1]){const a=new THREE.Mesh(new THREE.TorusGeometry(P.R+0.01,0.035,6,24,Math.PI),matte);a.position.set(ax,wr,s*(W/2-0.06));g.add(a)}}
  // door handles & mirrors
  if(spec.id&&spec.id!=='cybercab'&&spec.style!=='pod'){
