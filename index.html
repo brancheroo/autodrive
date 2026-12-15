@@ -1053,18 +1053,18 @@ function bridgeStruct(t,pts,w,bufs){const L=[0];for(let i=1;i<pts.length;i++)L.p
 const FAC={},FACMAT={},ROOFMAT={};
 const FS=512; /* facade atlases: 12 × 2048² was ~270 MB of GPU memory; 1024 still 56 MB, 512 is 14 MB (2026-11-04) */
 function facadeCanvas(style,night){const c=document.createElement('canvas');c.width=c.height=FS;const x=c.getContext('2d'),R=rng(style.length*7+(night?3:1));x.scale(FS/512,FS/512);
- const bg={siding:'#e6e2da',brick:'#9b4a38',stucco:'#e9e1d2',concrete:'#b9b6ae',glass:'#2b3a48',metal:'#9aa1a6',store:'#3a3d42'}[style];x.fillStyle=night?'#000':bg;x.fillRect(0,0,512,512);
- const win=(X,Y,W,H,frame)=>{if(night){x.fillStyle=R()<0.42?(R()<0.5?'#ffd99a':'#cfe3ff'):'#000';x.fillRect(X,Y,W,H);return}x.fillStyle=frame||'#f2f2ee';x.fillRect(X-5,Y-5,W+10,H+10);const g=x.createLinearGradient(X,Y,X+W,Y+H);g.addColorStop(0,'#27313b');g.addColorStop(0.6,'#4f6275');g.addColorStop(1,'#1f272f');x.fillStyle=g;x.fillRect(X,Y,W,H);x.fillStyle=frame||'#f2f2ee';x.fillRect(X+W/2-2,Y,4,H);x.fillRect(X,Y+H*0.45,W,4)};
+ const bg={siding:'#e6e2da',brick:'#9b4a38',stucco:'#e9e1d2',concrete:'#b9b6ae',glass:'#2b3a48',metal:'#9aa1a6',store:'#3a3d42'}[style];x.fillStyle=night==='mask'?'#fff':night?'#000':bg;x.fillRect(0,0,512,512); /* night==='mask': a roughness mask (walls rough, glass glossy) */
+ const win=(X,Y,W,H,frame)=>{if(night==='mask'){x.fillStyle='#181818';x.fillRect(X,Y,W,H);return}if(night){x.fillStyle=R()<0.42?(R()<0.5?'#ffd99a':'#cfe3ff'):'#000';x.fillRect(X,Y,W,H);return}x.fillStyle=frame||'#f2f2ee';x.fillRect(X-5,Y-5,W+10,H+10);const g=x.createLinearGradient(X,Y,X+W,Y+H);g.addColorStop(0,'#27313b');g.addColorStop(0.6,'#4f6275');g.addColorStop(1,'#1f272f');x.fillStyle=g;x.fillRect(X,Y,W,H);x.fillStyle=frame||'#f2f2ee';x.fillRect(X+W/2-2,Y,4,H);x.fillRect(X,Y+H*0.45,W,4)};
  for(let by=0;by<2;by++)for(let bx=0;bx<2;bx++){const X=bx*256,Y=by*256;
   if(style==='siding'){win(X+83,Y+70,90,112);if(!night){x.fillStyle='#2f3a2f';x.fillRect(X+55,Y+65,22,122);x.fillRect(X+179,Y+65,22,122)}}
   else if(style==='brick'){win(X+78,Y+58,100,140,'#e8e2d4');if(!night){x.fillStyle='#d9d2c3';x.fillRect(X+72,Y+44,112,12)}}
   else if(style==='stucco'){win(X+88,Y+75,80,100,'#5a4a3a')}
   else if(style==='concrete'){if(bx===0)win(X+20,Y+85,472,95,'#8d9094')}
-  else if(style==='glass'){if(night){for(let k=0;k<4;k++){x.fillStyle=R()<0.5?'#ffe2b0':'#101418';x.fillRect(X+k*64+3,Y+30,58,220)}}else{const g=x.createLinearGradient(X,Y,X+256,Y+256);g.addColorStop(0,'#3d5a78');g.addColorStop(0.5,'#6f8fae');g.addColorStop(1,'#2a3f55');x.fillStyle=g;x.fillRect(X,Y+26,256,230);x.fillStyle='#1d252d';x.fillRect(X,Y,256,26);for(let k=0;k<=4;k++)x.fillRect(X+k*64-2,Y,4,256)}}
+  else if(style==='glass'){if(night==='mask'){x.fillStyle='#181818';x.fillRect(X,Y+26,256,230);x.fillStyle='#fff';for(let k=0;k<=4;k++)x.fillRect(X+k*64-2,Y,4,256)}else if(night){for(let k=0;k<4;k++){x.fillStyle=R()<0.5?'#ffe2b0':'#101418';x.fillRect(X+k*64+3,Y+30,58,220)}}else{const g=x.createLinearGradient(X,Y,X+256,Y+256);g.addColorStop(0,'#3d5a78');g.addColorStop(0.5,'#6f8fae');g.addColorStop(1,'#2a3f55');x.fillStyle=g;x.fillRect(X,Y+26,256,230);x.fillStyle='#1d252d';x.fillRect(X,Y,256,26);for(let k=0;k<=4;k++)x.fillRect(X+k*64-2,Y,4,256)}}
   else if(style==='metal'){if(by===0&&bx===1)win(X+40,Y+30,176,40,'#6d7378')}
-  else if(style==='store'){if(by===1){if(night){x.fillStyle=R()<0.8?'#fff1cf':'#000';x.fillRect(X+10,Y+40,236,200)}else{win(X+14,Y+48,228,200,'#2a2c30');if(bx===0){x.fillStyle='#1a1c1f';x.fillRect(X+100,Y+110,56,146)}}}else if(!night){x.fillStyle='#2b2e33';x.fillRect(X,Y+196,256,60)}}}
+  else if(style==='store'){if(by===1){if(night==='mask'){x.fillStyle='#181818';x.fillRect(X+14,Y+48,228,200)}else if(night){x.fillStyle=R()<0.8?'#fff1cf':'#000';x.fillRect(X+10,Y+40,236,200)}else{win(X+14,Y+48,228,200,'#2a2c30');if(bx===0){x.fillStyle='#1a1c1f';x.fillRect(X+100,Y+110,56,146)}}}else if(!night){x.fillStyle='#2b2e33';x.fillRect(X,Y+196,256,60)}}}
  return c}
-function facadeTex(style,night){const k=style+(night?'N':'');if(FAC[k])return FAC[k];const c=facadeCanvas(style,night),t=new THREE.CanvasTexture(c);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=ANISO;if(!night)t.encoding=THREE.sRGBEncoding;FAC[k]=t;
+function facadeTex(style,night){const k=style+(night==='mask'?'M':night?'N':'');if(FAC[k])return FAC[k];const c=facadeCanvas(style,night),t=new THREE.CanvasTexture(c);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=ANISO;if(!night)t.encoding=THREE.sRGBEncoding;FAC[k]=t;
  // overlay the real material photo underneath the windows once it streams in
  const photo={siding:'weathered_plank_siding',brick:'red_brick_03',stucco:'white_stucco',concrete:'concrete_wall_008',metal:'corrugated_iron'}[style];
  if(photo&&!night){const img=new Image();img.crossOrigin='anonymous';img.onload=()=>{const c2=document.createElement('canvas');c2.width=c2.height=FS;const x=c2.getContext('2d');const hs=FS/2;for(let i=0;i<2;i++)for(let j=0;j<2;j++)x.drawImage(img,i*hs,j*hs,hs,hs);if(style==='siding'){x.fillStyle='rgba(255,255,255,.35)';x.fillRect(0,0,FS,FS)}
@@ -1075,7 +1075,7 @@ function facadeTex(style,night){const k=style+(night?'N':'');if(FAC[k])return FA
  return t}
 /* ground-contact shading: facades darken toward the pavement over the first ~3.5 m (their v coordinate is height above the base / tile height) */
 function facadeAO(m){m.onBeforeCompile=sh=>{sh.fragmentShader=sh.fragmentShader.replace('#include <map_fragment>','#include <map_fragment>\n#ifdef USE_UV\n diffuseColor.rgb*=mix(0.52,1.0,smoothstep(0.0,0.55,vUv.y));\n#endif')}}
-function facadeMat(style){if(FACMAT[style])return FACMAT[style];const m=new THREE.MeshStandardMaterial({vertexColors:true,map:facadeTex(style,false),emissive:0xffffff,emissiveMap:facadeTex(style,true),emissiveIntensity:0,roughness:style==='glass'?0.12:0.85,metalness:style==='glass'?0.6:style==='metal'?0.4:0.02,side:THREE.DoubleSide});ENVMATS.push(m);facadeAO(m);return FACMAT[style]=m}
+function facadeMat(style){if(FACMAT[style])return FACMAT[style];const m=new THREE.MeshStandardMaterial({vertexColors:true,map:facadeTex(style,false),emissive:0xffffff,emissiveMap:facadeTex(style,true),roughnessMap:facadeTex(style,'mask'),emissiveIntensity:0,roughness:style==='glass'?0.12:0.85,metalness:style==='glass'?0.6:style==='metal'?0.4:0.02,side:THREE.DoubleSide});ENVMATS.push(m);facadeAO(m);return FACMAT[style]=m}
 function roofMat(k){if(ROOFMAT[k])return ROOFMAT[k];const src={clay:['clay_roof_tiles',0xffffff],shingle:['grey_roof_tiles',0xffffff],flat:['concrete_floor_worn_001',0x9a9895],metal:['corrugated_iron',0xffffff],dome:['grey_roof_01',0xffffff]}[k]||['grey_roof_tiles',0xffffff];
  const m=new THREE.MeshStandardMaterial({vertexColors:true,color:src[1],map:phTex(src[0],'diff',1,true),normalMap:phTex(src[0],'nor_gl',1),roughness:0.9,side:THREE.DoubleSide});ENVMATS.push(m);return ROOFMAT[k]=m}
 MAT.sign=new THREE.MeshBasicMaterial({color:0xffffff});
@@ -1772,6 +1772,14 @@ function shapeOf(spec){return Object.assign({},SHAPE_T[spec.style],(MODEL[spec.i
 // procedural fine-detail maps (paint flake, tyre tread, plate)
 function noiseNormal(size,amp){const c=document.createElement('canvas');c.width=c.height=size;const x=c.getContext('2d'),im=x.createImageData(size,size);for(let i=0;i<im.data.length;i+=4){im.data[i]=128+(Math.random()-0.5)*amp;im.data[i+1]=128+(Math.random()-0.5)*amp;im.data[i+2]=255;im.data[i+3]=255}x.putImageData(im,0,0);const t=new THREE.CanvasTexture(c);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.repeat.set(8,8);return t}
 const FLAKE=noiseNormal(256,70);
+/* orange peel: the clear coat on real paint is never a perfect mirror. A smooth, low-frequency ripple (height field -> normals)
+   that only the clear coat layer sees, so reflections waver slightly the way they do on a real car's door. */
+const PEEL=(()=>{const N=128,h=new Float32Array(N*N),R=Array.from({length:4},(_,o)=>{const g=4<<o,a=new Float32Array(g*g).map(()=>Math.random());return{g,a}});
+ for(let y=0;y<N;y++)for(let x=0;x<N;x++){let v=0,w=1;for(const {g,a} of R){const fx=x/N*g,fy=y/N*g,ix=fx|0,iy=fy|0,tx=fx-ix,ty=fy-iy,sx=tx*tx*(3-2*tx),sy=ty*ty*(3-2*ty),A=(i,j)=>a[((j+g)%g)*g+((i+g)%g)];
+  v+=w*((A(ix,iy)*(1-sx)+A(ix+1,iy)*sx)*(1-sy)+(A(ix,iy+1)*(1-sx)+A(ix+1,iy+1)*sx)*sy);w*=0.5}h[y*N+x]=v}
+ const c=document.createElement('canvas');c.width=c.height=N;const x=c.getContext('2d'),im=x.createImageData(N,N);
+ for(let y=0;y<N;y++)for(let X=0;X<N;X++){const dx=h[y*N+(X+1)%N]-h[y*N+(X+N-1)%N],dy=h[((y+1)%N)*N+X]-h[((y+N-1)%N)*N+X],k=(y*N+X)*4;im.data[k]=128-dx*90;im.data[k+1]=128-dy*90;im.data[k+2]=255;im.data[k+3]=255}
+ x.putImageData(im,0,0);const t=new THREE.CanvasTexture(c);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.repeat.set(5,5);return t})();
 /* road-tyre tread, mapped across the tyre by axial position (v = (axle offset + 0.125) / 0.25, so 256 px per metre across;
    1024 px around ≈ 2 mm each). A typical touring pattern: four circumferential main grooves (cut into the geometry too),
    a solid centre rib with notches, intermediate ribs with angled sipes, and shoulder blocks split by lateral grooves that
@@ -2062,7 +2070,7 @@ function buildCar(spec,colorHex,opts={}){if(spec.gargantua)return buildGargantua
  if(!profCache[pk]){const P=mkProfile(spec);profCache[pk]={P,lo:loftLower(P,0,1,lod?44:undefined,lod?12:undefined,spec.style==='harley'||spec.style==='dualie'?null:{u0:P.sh.roofR+0.015,u1:P.sh.cowl-0.01,up:0.93}),gh:loftGreen(P,lod?44:undefined),hood:loftLower(P,P.sh.cowl-0.02,1,lod?24:40,lod?10:undefined)}}
  for(const v of Object.values(profCache[pk]))if(v&&v.isBufferGeometry)v.userData.shared=true; /* cached body shells: never freed on remove */
  const {P,lo,gh}=profCache[pk],sh=P.sh;
- const paint=window.__GPU?new THREE.MeshPhysicalMaterial({color:colorHex,metalness:0.12,roughness:0.3,clearcoat:1,clearcoatRoughness:0.03,envMapIntensity:1.4,normalMap:FLAKE,normalScale:new THREE.Vector2(0.05,0.05)}) /* WebGPU: real paint is a coloured base under a glossy clear coat; metalness 0.6 turned white and light colours flat grey in the dimmer WebGPU environment */:new THREE.MeshPhysicalMaterial({color:colorHex,metalness:0.6,roughness:0.38,clearcoat:1,clearcoatRoughness:0.04,normalMap:FLAKE,normalScale:new THREE.Vector2(0.12,0.12)});ENVMATS.push(paint);if(ENVMATS.length>400)ENVMATS.splice(5,100);
+ const paint=window.__GPU?new THREE.MeshPhysicalMaterial({color:colorHex,metalness:0.12,roughness:0.3,clearcoat:1,clearcoatRoughness:0.03,envMapIntensity:1.4,normalMap:FLAKE,normalScale:new THREE.Vector2(0.05,0.05),clearcoatNormalMap:PEEL,clearcoatNormalScale:new THREE.Vector2(0.06,0.06)}) /* WebGPU: real paint is a coloured base under a glossy clear coat; metalness 0.6 turned white and light colours flat grey in the dimmer WebGPU environment */:new THREE.MeshPhysicalMaterial({color:colorHex,metalness:0.6,roughness:0.38,clearcoat:1,clearcoatRoughness:0.04,normalMap:FLAKE,normalScale:new THREE.Vector2(0.12,0.12),clearcoatNormalMap:PEEL,clearcoatNormalScale:new THREE.Vector2(0.06,0.06)});ENVMATS.push(paint);if(ENVMATS.length>400)ENVMATS.splice(5,100);
  const glass=new THREE.MeshPhysicalMaterial({color:0x1a2128,metalness:0.0,roughness:0.02,transparent:true,opacity:0.72, /* tinted like real car glass: the cabin shows through, dimmed */depthWrite:false,envMapIntensity:0.7,clearcoat:0.6,clearcoatRoughness:0.03,reflectivity:0.5, /* sky reflections that don't wash the tint out to grey */side:THREE.DoubleSide}); /* the greenhouse's side panels wind inward: draw both faces or the near windows vanish */
  const gloss=new THREE.MeshPhysicalMaterial({color:0x08090a,metalness:0.3,roughness:0.15,clearcoat:1,side:THREE.DoubleSide});
  const chrome=new THREE.MeshStandardMaterial({color:0xdddddd,metalness:1,roughness:0.08});
@@ -12878,23 +12886,25 @@ void main(){vec2 u=vU;
    tar-sealed seams, oil stains and the odd manhole cover, all placed from world position so they stay put; lane paint
    gets scuffed and faded where tyres run over it. One shared uniform fades it all out with the ✨ FX switch. */
 (function(){
- const U={value:1};window.ROADWEAR=U;
- const NOISE=`varying vec3 vWP;uniform float uWear;
+ const U={value:1},UW={value:0};window.ROADWEAR=U;
+ const NOISE=`varying vec3 vWP;varying vec2 vRU;uniform float uWear,uWet;
 float rwH(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 float rwN(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(rwH(i),rwH(i+vec2(1,0)),f.x),mix(rwH(i+vec2(0,1)),rwH(i+vec2(1,1)),f.x),f.y);}
 float rwF(vec2 p){return rwN(p)*0.5+rwN(p*2.03)*0.25+rwN(p*4.1)*0.125;}`;
- function patchRoad(m){const prev=Object.prototype.hasOwnProperty.call(m,'onBeforeCompile')?m.onBeforeCompile:null; /* keep the base game's detail-texture patch */m.onBeforeCompile=(sh,r)=>{if(prev)prev(sh,r);sh.uniforms.uWear=U;
-  sh.vertexShader=sh.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 vWP;').replace('#include <project_vertex>','#include <project_vertex>\nvWP=(modelMatrix*vec4(transformed,1.)).xyz;');
+ function patchRoad(m){const prev=Object.prototype.hasOwnProperty.call(m,'onBeforeCompile')?m.onBeforeCompile:null; /* keep the base game's detail-texture patch */m.onBeforeCompile=(sh,r)=>{if(prev)prev(sh,r);sh.uniforms.uWear=U;sh.uniforms.uWet=UW;
+  sh.vertexShader=sh.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 vWP;varying vec2 vRU;').replace('#include <project_vertex>','#include <project_vertex>\nvWP=(modelMatrix*vec4(transformed,1.)).xyz;vRU=uv;');
   sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>\n'+NOISE).replace('#include <map_fragment>',`#include <map_fragment>
-float rwHt=0.;
+float rwHt=0.,rwTrk=0.,rwPud=0.;
 {vec2 p=vWP.xz;float w=uWear;
  float patchy=step(0.72,rwN(floor(p/vec2(7.,4.))*0.37+3.1));diffuseColor.rgb*=1.-0.3*patchy*w;
  float cr=abs(rwF(p*0.35)-0.5);float crack=(1.-smoothstep(0.0,0.012,cr))*step(0.68,rwN(p*0.05));diffuseColor.rgb*=1.-0.55*crack*w;rwHt-=crack*0.012*w+patchy*0.004*w;
  float seam=abs(rwF(p*0.12+7.)-0.5);float tar=(1.-smoothstep(0.0,0.006,seam))*step(0.6,rwN(p*0.03+2.));diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.05),0.75*tar*w);rwHt+=tar*0.003*w;
+ float lp=mod(vRU.x*4.,3.5);rwTrk=(exp(-pow((lp-0.95)/0.3,2.))+exp(-pow((lp-2.55)/0.3,2.)))*(0.65+0.35*rwN(p*vec2(0.4,0.15)));diffuseColor.rgb*=1.-0.13*rwTrk*w;rwHt-=rwTrk*0.003*w; /* wheel paths: tyre-polished, slightly rutted, 1.6 m apart in each 3.5 m lane */
+ rwPud=uWet*smoothstep(0.52,0.7,rwF(p*0.16+4.)+0.18*rwTrk+0.25*patchy);diffuseColor.rgb*=1.-0.35*rwPud; /* standing water in low spots and ruts when it rains */
  float oil=smoothstep(0.78,0.95,rwN(p*0.6+11.))*step(0.7,rwN(p*0.08));diffuseColor.rgb*=1.-0.3*oil*w;
  vec2 cell=floor(p/23.),c=(cell+0.2+0.6*vec2(rwH(cell),rwH(cell+5.)))*23.;float d=length(p-c);
  if(rwH(cell+9.)<0.22){float mh=1.-smoothstep(0.33,0.36,d);float rim=smoothstep(0.30,0.33,d)*mh;float grid=step(0.5,fract((p.x+p.y)*6.));diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.13+0.04*grid)+rim*0.08,mh*w);}
-}`).replace('#include <normal_fragment_maps>','#include <normal_fragment_maps>\n{vec3 dpx=dFdx(-vViewPosition),dpy=dFdy(-vViewPosition);float hx=dFdx(rwHt),hy=dFdy(rwHt);vec3 R1=cross(dpy,normal),R2=cross(normal,dpx);float det=dot(dpx,R1);vec3 grad=sign(det)*(hx*R1+hy*R2);normal=normalize(abs(det)*normal-grad*6.);} /* bump depth: cracks and patches read as recessed */').replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\n{float oil2=smoothstep(0.78,0.95,rwN(vWP.xz*0.6+11.))*step(0.7,rwN(vWP.xz*0.08));roughnessFactor=mix(roughnessFactor,0.35,oil2*uWear);}')};
+}`).replace('#include <normal_fragment_maps>','#include <normal_fragment_maps>\n{vec3 dpx=dFdx(-vViewPosition),dpy=dFdy(-vViewPosition);float hx=dFdx(rwHt),hy=dFdy(rwHt);vec3 R1=cross(dpy,normal),R2=cross(normal,dpx);float det=dot(dpx,R1);vec3 grad=sign(det)*(hx*R1+hy*R2);normal=normalize(abs(det)*normal-grad*6.*(1.-rwPud));normal=normalize(mix(normal,normalize(cross(dpx,dpy))*sign(det),rwPud*0.9));} /* puddles: a flat mirror over the texture bumps */ /* bump depth: cracks and patches read as recessed */').replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\n{float oil2=smoothstep(0.78,0.95,rwN(vWP.xz*0.6+11.))*step(0.7,rwN(vWP.xz*0.08));roughnessFactor=mix(roughnessFactor,0.35,oil2*uWear);roughnessFactor*=1.-0.2*rwTrk*uWear;roughnessFactor=mix(roughnessFactor,max(roughnessFactor,0.5+0.2*rwN(vWP.xz*0.9)),uWet*(1.-rwPud));roughnessFactor=mix(roughnessFactor,0.03,rwPud);} /* wet asphalt keeps its texture (a broad sheen washed it out to grey); the water itself is the mirror */')};
   m.customProgramCacheKey=()=>'roadwear';m.needsUpdate=true}
  function patchPaint(m){const prev=Object.prototype.hasOwnProperty.call(m,'onBeforeCompile')?m.onBeforeCompile:null; /* keep the base game's detail-texture patch */m.onBeforeCompile=(sh,r)=>{if(prev)prev(sh,r);sh.uniforms.uWear=U;
   sh.vertexShader=sh.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 vWP;').replace('#include <project_vertex>','#include <project_vertex>\nvWP=(modelMatrix*vec4(transformed,1.)).xyz;');
@@ -12902,7 +12912,7 @@ float rwHt=0.;
 {float s=rwF(vWP.xz*1.6);float wear=smoothstep(0.35,0.75,s)*0.55+smoothstep(0.6,0.9,rwN(vWP.xz*0.07))*0.3;vec3 fn=normalize(cross(dFdx(vWP),dFdy(vWP)));wear*=step(0.9,abs(fn.y)); /* flat ground markings only, not white trim on buses or signs */diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.36),wear*uWear);}`)};
   m.customProgramCacheKey=()=>'paintwear';m.needsUpdate=true}
  try{patchRoad(MAT.road);patchRoad(MAT.road2);patchPaint(MAT.white);patchPaint(MAT.yellow)}catch(e){}
- MODS.push({id:'roadwear',frame(){const on=!window.GFXPLUS||GFXPLUS.S.on&&!GFXPLUS.ab;U.value=on?1:0}});
+ MODS.push({id:'roadwear',frame(){const on=!window.GFXPLUS||GFXPLUS.S.on&&!GFXPLUS.ab;U.value=on?1:0;const wt=on&&WX.wet&&!WX.snowCover?1:0,t=performance.now(),dt=Math.min(0.2,(t-(this.t||t))/1000);this.t=t;UW.value=clamp(UW.value+(wt-UW.value)*dt*0.25,0,1)}}); /* puddles fill over ~10 s of rain and dry slower than that */
 })();
 </script>
 <script>/* mods/99y-powerlines.js */
