@@ -1596,7 +1596,7 @@ function leafTex(kind){const c=document.createElement('canvas');c.width=c.height
  else{for(let k=0;k<420;k++){const a=R()*6.28,r=Math.sqrt(R())*118,px=128+Math.cos(a)*r,py=128+Math.sin(a)*r;x.save();x.translate(px,py);x.rotate(R()*6.28);x.fillStyle=`hsl(${85+R()*35},${35+R()*25}%,${18+R()*22}%)`;x.beginPath();x.ellipse(0,0,9+R()*5,4.5+R()*2,0,0,6.28);x.fill();x.restore()}}
  const t=new THREE.CanvasTexture(c);t.encoding=THREE.sRGBEncoding;t.anisotropy=ANISO;return t}
 function foliageMat(kind){const m=new THREE.MeshStandardMaterial({map:leafTex(kind),alphaTest:0.45,side:THREE.DoubleSide,vertexColors:true,roughness:0.85});m.onBeforeCompile=sh=>{sh.uniforms.gTime=GRASS.uni.time;sh.uniforms.gWind=GRASS.uni.wind;
-  sh.vertexShader='uniform float gTime;uniform float gWind;\n'+sh.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n vec4 ip=instanceMatrix*vec4(0.,0.,0.,1.);float ph=ip.x*0.13+ip.z*0.17;float hh=max(0.,position.y-2.);transformed.x+=sin(gTime*1.3+ph+position.y*0.4)*0.025*hh*gWind;transformed.z+=cos(gTime*1.1+ph)*0.02*hh*gWind;')};return m}
+  sh.vertexShader='uniform float gTime;uniform float gWind;\n'+sh.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n vec4 ip=instanceMatrix*vec4(0.,0.,0.,1.);float ph=ip.x*0.13+ip.z*0.17;float hh=max(0.,position.y-2.);transformed.x+=sin(gTime*1.3+ph+position.y*0.4)*0.025*hh*gWind;transformed.z+=cos(gTime*1.1+ph)*0.02*hh*gWind;float fl=sin(gTime*6.3+dot(position,vec3(3.1,2.3,2.7))+ph*7.)*0.03*gWind*min(hh,1.);transformed+=normal*fl;transformed.y+=fl*0.5; /* leaf flutter: small fast shiver of the leaf cards on top of the slow trunk sway */')};return m}
 const TREESP=(()=>{const LO=!!window.__GPU /* WebGPU: simpler trees (they were ~110 MB of the loaded geometry) */,R=rng(42),bark=(x,y,z)=>{const v=0.75+0.25*Math.sin(y*9+x*20)*Math.cos(z*17);return [0.42*v,0.33*v,0.25*v]};
  /* broadleaf: forking trunk + irregular lobed crown of leaf cards */
  const bw=[limbGeo([0,0,0],[0.1,3.2,0],0.24,0.16,LO?6:9)],bf=[];const tips=[];
@@ -12849,6 +12849,38 @@ void main(){vec2 u=vU;
    refApply(refOn);if(!refOn)return;refT-=dt;if(refT>0)return;refT=1;
    const vis=m.visible;m.visible=false;SM.pts.visible=SP.pts.visible=DB.pts.visible=DU.pts.visible=false;cubeCam.position.copy(m.position);cubeCam.position.y+=(sp.H||1.4)*0.8;const sa=renderer.shadowMap.autoUpdate;renderer.shadowMap.autoUpdate=false;
    try{cubeCam.update(renderer,scene)}catch(err){}renderer.shadowMap.autoUpdate=sa;m.visible=vis;SM.pts.visible=SP.pts.visible=DB.pts.visible=DU.pts.visible=true}});
+})();
+</script>
+<script>/* mods/99w-aerial.js */
+/* Aerial perspective: real air is never perfectly clear. Distant hills, towers and streets fade toward the horizon colour
+   with distance (≈30 km visibility on a clear day), the haze thins with height (600 m scale height, so a view down from a
+   hill is clearer than one along the valley floor), and looking toward the sun the haze glows warm from forward scattering.
+   Patched into three's fog chunk so every built-in material gets it. Its uniforms are plain {x,y,z,w} objects so
+   three's per-material uniform cloning shares them instead of copying, and one update a frame reaches every material. */
+(function(){
+ if(window.__GPU||!THREE.ShaderChunk||!THREE.ShaderChunk.fog_fragment)return;
+ const A={x:0,y:1,z:0,w:0},C={x:0.8,y:0.85,z:0.9,w:1.2e-4};window.AERIAL={A,C};
+ for(const k in THREE.ShaderLib){const L=THREE.ShaderLib[k];if(L&&L.uniforms&&L.uniforms.fogColor){L.uniforms.uAer={value:A};L.uniforms.uAerC={value:C}}}
+ const CH=THREE.ShaderChunk;
+ CH.fog_pars_vertex=CH.fog_pars_vertex.replace('varying float vFogDepth;','varying float vFogDepth;\n\tvarying vec3 vFogW;');
+ CH.fog_vertex=CH.fog_vertex.replace('vFogDepth = - mvPosition.z;','vFogDepth = - mvPosition.z;\n\tvFogW = ( vec4( mvPosition.xyz, 0.0 ) * viewMatrix ).xyz;');
+ CH.fog_pars_fragment=CH.fog_pars_fragment.replace('varying float vFogDepth;','varying float vFogDepth;\n\tvarying vec3 vFogW;\n\tuniform vec4 uAer;\n\tuniform vec4 uAerC;');
+ CH.fog_fragment=CH.fog_fragment.replace('gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor );',
+`if ( uAer.w > 0.0 ) {
+		float aD = length( vFogW ); vec3 aDir = vFogW / max( aD, 1e-3 );
+		float aK = aDir.y * aD / 600.0; float aOd = uAerC.w * aD * ( abs( aK ) > 1e-3 ? ( 1.0 - exp( - aK ) ) / aK : 1.0 );
+		float aF = ( 1.0 - exp( - max( aOd, 0.0 ) ) ) * uAer.w;
+		vec3 aCol = mix( fogColor, uAerC.rgb, pow( max( dot( aDir, uAer.xyz ), 0.0 ), 6.0 ) * 0.7 );
+		gl_FragColor.rgb = mix( gl_FragColor.rgb, aCol, aF );
+	}
+	gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor );`);
+ const ok=/uAer/.test(CH.fog_fragment)&&/vFogW =/.test(CH.fog_vertex);if(!ok){console.warn('aerial: fog chunk not patched');return}
+ const tc=new THREE.Color(),sd=new THREE.Vector3();
+ MODS.push({id:'aerial',frame(){if(typeof scene==='undefined'||!scene.fog)return;const on=!window.GFXPLUS||GFXPLUS.S.on&&!GFXPLUS.ab;
+  sd.copy(sun.position).sub(sun.target.position).normalize();A.x=sd.x;A.y=sd.y;A.z=sd.z;
+  const day=clamp(sd.y*4+0.3,0,1),fl=typeof FLY!=='undefined'&&FLY&&FLY.on;A.w=on&&!fl?1:0;
+  tc.copy(scene.fog.color).lerp(sun.color,0.45).multiplyScalar(0.6+0.65*day);C.x=tc.r;C.y=tc.g;C.z=tc.b;
+  C.w=(typeof WX!=='undefined'&&WX.key!=='clear'?2.4e-4:1.2e-4)*(1+0.6*(1-day))}}); /* a touch thicker at dusk and in weather */
 })();
 </script>
 <script>/* mods/99w-snowcover.js */
