@@ -591,7 +591,19 @@ function softBox(w,h,d,r){r=Math.min(r??0.012,w*0.45,h*0.45,d*0.45);const k=[w,h
   for(let i=0;i<P.count;i++){v.fromBufferAttribute(P,i);const cx=Math.max(-hw,Math.min(hw,v.x)),cy=Math.max(-hh,Math.min(hh,v.y)),cz=Math.max(-hd,Math.min(hd,v.z)),dx=v.x-cx,dy=v.y-cy,dz=v.z-cz,l=Math.hypot(dx,dy,dz)||1;P.setXYZ(i,cx+dx/l*r,cy+dy/l*r,cz+dz/l*r)}
   g.computeVertexNormals()}
  g.setAttribute('uv2',g.attributes.uv);g.userData.shared=true;SOFTBOX.set(k,g);return g}
-{const pm=new THREE.PMREMGenerator(renderer);texLoader.load('https://dl.polyhaven.org/file/ph-assets/HDRIs/extra/Tonemapped%20JPG/kloofendal_48d_partly_cloudy_puresky.jpg',t=>{let src=t;if(t.image){ /* Low graphics: convert a 512×256 copy – the sky reflections look the same at this size and the full-size conversion caused a ~0.6 s hitch */const c=document.createElement('canvas');c.width=HIGH?1024:512;c.height=HIGH?512:256;c.getContext('2d').drawImage(t.image,0,0,c.width,c.height); /* full 8k source made a 6144×8192 PMREM (~200–400 MB) */src=new THREE.CanvasTexture(c);src.encoding=THREE.sRGBEncoding}src.mapping=THREE.EquirectangularReflectionMapping;scene.environment=pm.fromEquirectangular(src).texture;if(src!==t)src.dispose();t.dispose();TEXSTAT.ok++},undefined,()=>TEXSTAT.fail++);TEXSTAT.n++}
+/* Radiance .hdr decoder (RGBE + RLE) -> {w,h,d: linear Float32 RGB}; used for the startup reflections and the photographed sky */
+function rgbeDecode(buf){const u=new Uint8Array(buf);let p=0,line='';const rl=()=>{line='';while(p<u.length&&u[p]!==10)line+=String.fromCharCode(u[p++]);p++;return line};
+  while(rl().length);const m=rl().match(/-Y (\d+) \+X (\d+)/);if(!m)throw new Error('hdr header');const h=+m[1],w=+m[2],out=new Float32Array(w*h*3),sc=new Uint8Array(w*4);
+  for(let y=0;y<h;y++){if(u[p]===2&&u[p+1]===2&&!(u[p+2]&128)){p+=4;for(let ch=0;ch<4;ch++){let i=0;while(i<w){let n=u[p++];if(n>128){n-=128;const v=u[p++];while(n--)sc[(i++)*4+ch]=v}else while(n--)sc[(i++)*4+ch]=u[p++]}}}
+   else for(let i=0;i<w;i++){sc[i*4]=u[p++];sc[i*4+1]=u[p++];sc[i*4+2]=u[p++];sc[i*4+3]=u[p++]}
+   for(let i=0;i<w;i++){const e=sc[i*4+3],f=e?Math.pow(2,e-136):0,k=(y*w+i)*3;out[k]=sc[i*4]*f;out[k+1]=sc[i*4+1]*f;out[k+2]=sc[i*4+2]*f}}
+  return {w,h,d:out}}
+{const pm=new THREE.PMREMGenerator(renderer);TEXSTAT.n++; /* 1k .hdr (1.4 MB) instead of the 22 MB tonemapped JPG: same sky, same exposure as the in-ride photographed sky */
+ fetch('https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/kloofendal_48d_partly_cloudy_puresky_1k.hdr').then(r=>{if(!r.ok)throw new Error(r.status);return r.arrayBuffer()}).then(buf=>{const H0=rgbeDecode(buf),D=H0.d,c=document.createElement('canvas');c.width=H0.w;c.height=H0.h;const x=c.getContext('2d'),id=x.createImageData(H0.w,H0.h);
+  let sum=0;for(let k=0;k<D.length;k+=3*97)sum+=D[k]*0.2+D[k+1]*0.7+D[k+2]*0.1;const EX=0.38/(sum/(D.length/(3*97))||1);
+  for(let i=0,j=0;i<D.length;i+=3,j+=4){for(let ch=0;ch<3;ch++)id.data[j+ch]=255*Math.pow(1-Math.exp(-D[i+ch]*EX),1/2.2);id.data[j+3]=255}x.putImageData(id,0,0);
+  let cv=c;if(!HIGH){cv=document.createElement('canvas');cv.width=512;cv.height=256;cv.getContext('2d').drawImage(c,0,0,512,256)} /* Low graphics: a 512×256 copy converts without a hitch */
+  const src=new THREE.CanvasTexture(cv);src.encoding=THREE.sRGBEncoding;src.mapping=THREE.EquirectangularReflectionMapping;if(!scene.environment||!scene.environment.userData.realsky)scene.environment=pm.fromEquirectangular(src).texture;src.dispose();TEXSTAT.ok++}).catch(()=>TEXSTAT.fail++)}
 
 // ============================================================ MATERIALS
 const MAT={
@@ -14531,12 +14543,7 @@ float PCSSsun(sampler2D sm,vec4 sc){float z=sc.z;float bs=0.,bn=0.;
   if(el<9)return oc?'kloofendal_overcast_puresky':'qwantani_sunset_puresky';
   return oc?'kloofendal_overcast_puresky':'kloofendal_48d_partly_cloudy_puresky'}
  /* 2k Radiance .hdr (~7 MB) instead of the 18-54 MB tonemapped JPGs: decoded here (RGBE + RLE) and tone-mapped into an 8-bit sky */
- function rgbe(buf){const u=new Uint8Array(buf);let p=0,line='';const rl=()=>{line='';while(p<u.length&&u[p]!==10)line+=String.fromCharCode(u[p++]);p++;return line};
-  while(rl().length);const m=rl().match(/-Y (\d+) \+X (\d+)/);if(!m)throw new Error('hdr header');const h=+m[1],w=+m[2],out=new Float32Array(w*h*3),sc=new Uint8Array(w*4);
-  for(let y=0;y<h;y++){if(u[p]===2&&u[p+1]===2&&!(u[p+2]&128)){p+=4;for(let ch=0;ch<4;ch++){let i=0;while(i<w){let n=u[p++];if(n>128){n-=128;const v=u[p++];while(n--)sc[(i++)*4+ch]=v}else while(n--)sc[(i++)*4+ch]=u[p++]}}}
-   else for(let i=0;i<w;i++){sc[i*4]=u[p++];sc[i*4+1]=u[p++];sc[i*4+2]=u[p++];sc[i*4+3]=u[p++]}
-   for(let i=0;i<w;i++){const e=sc[i*4+3],f=e?Math.pow(2,e-136):0,k=(y*w+i)*3;out[k]=sc[i*4]*f;out[k+1]=sc[i*4+1]*f;out[k+2]=sc[i*4+2]*f}}
-  return {w,h,d:out}}
+ const rgbe=rgbeDecode;
  function load(name){loading=name;fetch('https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/'+name+'_2k.hdr').then(r=>{if(!r.ok)throw new Error(r.status);return r.arrayBuffer()}).then(buf=>{try{const H0=rgbe(buf),w=H0.w,h=H0.h,c=document.createElement('canvas');c.width=w;c.height=h;const x=c.getContext('2d'),id=x.createImageData(w,h),D=H0.d;
    let sum=0;for(let k=0;k<D.length;k+=3*97)sum+=D[k]*0.2+D[k+1]*0.7+D[k+2]*0.1;const avg=sum/(D.length/(3*97))||1,ex=0.38/avg; /* auto-exposure per photo: night photos stay dark relative to day by the game's own lighting */
    const night=/night|moonless/.test(name),EX=night?Math.min(ex,6):ex;for(let i=0,j=0;i<D.length;i+=3,j+=4)for(let ch=0;ch<3;ch++){const v=1-Math.exp(-D[i+ch]*EX*(night?0.35:1));id.data[j+ch]=255*Math.pow(v,1/2.2)}for(let j=3;j<id.data.length;j+=4)id.data[j]=255;x.putImageData(id,0,0);const im=c;
@@ -14548,7 +14555,7 @@ float PCSSsun(sampler2D sm,vec4 sc){float z=sc.z;float bs=0.,bn=0.;
    C.set(name,{tex,env,phi:bu*Math.PI*2,hor:new THREE.Color(r/n/255,g/n/255,b/n/255).convertSRGBToLinear()});
    for(const [k,v] of C)if(C.size>2&&k!==name&&k!==curName){v.tex.dispose();v.env.dispose();C.delete(k)} /* keep at most the shown sky and the incoming one */
   }catch(err){console.warn('realsky',err)}loading=null}).catch(()=>{loading=null})}
- function show(name){const v=C.get(name);if(!v)return;const nx=cur<0?0:1-cur,o=dome[nx];o.material.map=v.tex;o.material.needsUpdate=true;o.material.opacity=0;o.visible=true;o.userData.v=v;o.renderOrder=-8;if(cur>=0)dome[cur].renderOrder=-9;cur=nx;curName=name;fade=0;scene.environment=v.env}
+ function show(name){const v=C.get(name);if(!v)return;const nx=cur<0?0:1-cur,o=dome[nx];o.material.map=v.tex;o.material.needsUpdate=true;o.material.opacity=0;o.visible=true;o.userData.v=v;o.renderOrder=-8;if(cur>=0)dome[cur].renderOrder=-9;cur=nx;curName=name;fade=0;v.env.userData.realsky=true;scene.environment=v.env}
  MODS.push({id:'realsky',preRender(){const G=typeof game!=='undefined'?game:null;if(!G||!G.ego)return;
   if(!on){for(const o of dome)o.visible=false;if(typeof sky!=='undefined')sky.visible=true;return}
   if(--chk<=0){chk=60;const w=pick();if(w!==curName&&!loading){if(C.has(w))show(w);else load(w)}}
