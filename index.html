@@ -12715,7 +12715,7 @@ MODS.push({id:'rideshare',start(){panel(on())},frame(){if(on())panel(true)}});
    dep:{value:null},nf:{value:new THREE.Vector2(0.1,1000)},ao:{value:0},dof:{value:0},fxaa:{value:1},bloom:{value:1},flare:{value:1},rays:{value:1},vig:{value:1},grain:{value:0},ca:{value:0},sharp:{value:1},spd:{value:0},haze:{value:0},expo:{value:1},
    lift:{value:new THREE.Vector3()},gain:{value:new THREE.Vector3(1,1,1)},sat:{value:1},contrast:{value:1},vlook:{value:0}},
   fragmentShader:`uniform sampler2D t,b,dep;uniform float vlook;uniform vec2 px,nf;uniform float ao,dof,time,fxaa,bloom,flare,rays,vig,grain,ca,sharp,spd,haze,expo,sat,contrast;uniform vec3 sun,sunCol,lift,gain;varying vec2 vU;
-float h(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
+float h(vec2 p){vec3 q=fract(vec3(p.xyx)*0.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);} /* sin-free hash: sin() of large arguments breaks down under Apple GPU fast math */
 float lu(vec3 c){return dot(c,vec3(0.299,0.587,0.114));}
 float lz(vec2 u){float d=texture2D(dep,u).x;return exp2(d*log2(nf.y+1.))-1.;} /* logarithmic depth buffer: view distance */
 vec3 fx(vec2 u){vec3 rgbM=texture2D(t,u).rgb;if(fxaa<0.5)return rgbM;
@@ -12732,12 +12732,12 @@ void main(){vec2 u=vU;
  if(sharp>0.){vec3 s=texture2D(t,u+vec2(px.x,0.)).rgb+texture2D(t,u-vec2(px.x,0.)).rgb+texture2D(t,u+vec2(0.,px.y)).rgb+texture2D(t,u-vec2(0.,px.y)).rgb;c+=(c-s*0.25)*0.35*sharp;}
  float z0=lz(u);
  if(dof>0.){float zf=lz(vec2(0.5,0.45));float k=clamp(abs(z0-zf)/max(zf,1.)*1.5,0.,1.)*dof;if(k>0.02){vec3 a=vec3(0.);for(int i=0;i<8;i++){float an=float(i)*0.785;a+=texture2D(t,u+vec2(cos(an),sin(an))*px*6.*k).rgb;}c=mix(c,a/8.,k);}}
- if(ao>0.&&z0<nf.y*0.5){float oc=0.;float r=clamp(1.2/z0,0.004,0.03);for(int i=0;i<8;i++){float an=float(i)*0.785+h(u)*0.785;vec2 o=vec2(cos(an),sin(an))*r*(0.5+0.5*fract(float(i)*0.37));float zs=lz(u+o*vec2(px.x/px.y,1.));float dz=z0-zs;oc+=step(0.04*z0,dz)*(1.-smoothstep(0.,1.5+z0*0.05,dz));}c*=1.-oc/8.*0.55*ao;}
+ if(ao>0.&&z0>nf.x&&z0<nf.y*0.5){float oc=0.;float r=clamp(1.2/z0,0.004,0.03);for(int i=0;i<8;i++){float an=float(i)*0.785+h(gl_FragCoord.xy)*0.785;vec2 o=vec2(cos(an),sin(an))*r*(0.5+0.5*fract(float(i)*0.37));float zs=lz(u+o*vec2(px.x/px.y,1.));float dz=z0-zs;oc+=step(0.04*z0,dz)*(1.-smoothstep(0.,1.5+z0*0.05,dz));}c*=1.-oc/8.*0.55*ao;}
  if(bloom>0.)c+=texture2D(b,u).rgb*0.55*bloom;
  if(sun.z>0.){vec2 sp=sun.xy;float asp=px.y/px.x;vec2 d=(u-sp)*vec2(asp,1.);float r=length(d);
   if(rays>0.){float vis=0.;vec2 st=(sp-u)/12.;vec2 q=u;for(int i=0;i<12;i++){q+=st;vis+=lu(texture2D(b,q).rgb);}c+=sunCol*vis/12.*0.35*rays*sun.z*exp(-r*2.5);c+=sunCol*0.08*sun.z*rays*exp(-r*6.);}
   if(flare>0.){vec2 g=0.5-sp;for(int i=1;i<5;i++){vec2 gp=sp+g*float(i)*0.55;float dd=length((u-gp)*vec2(asp,1.));c+=sunCol*vec3(0.6,0.8,1.)*0.05*flare*sun.z*smoothstep(0.05+0.02*float(i),0.,dd);}}}
- c=max(c,vec3(0.));if(vlook>0.){vec3 o=max(c-0.75,0.);c=min(c,0.75)+o/(1.+o*1.6);} /* sensor-like highlight shoulder */c=mix(c*12.92,1.055*pow(c,vec3(1./2.4))-0.055,step(vec3(0.0031308),c)); c*=expo;c=c*gain+lift;float l=lu(c);c=mix(vec3(l),c,sat);c=(c-0.5)*contrast+0.5;
+ c=max(c,vec3(0.));if(vlook>0.){vec3 o=max(c-0.75,0.);c=min(c,0.75)+o/(1.+o*1.6);} /* sensor-like highlight shoulder */{vec3 hi=1.055*pow(max(c,vec3(1e-5)),vec3(1./2.4))-0.055;c=vec3(c.r<0.0031308?c.r*12.92:hi.r,c.g<0.0031308?c.g*12.92:hi.g,c.b<0.0031308?c.b*12.92:hi.b);} /* pow(0,x) can be NaN under Apple fast math, and mix() keeps a NaN from the unused branch */ c*=expo;c=c*gain+lift;float l=lu(c);c=mix(vec3(l),c,sat);c=(c-0.5)*contrast+0.5;
  if(vig>0.)c*=1.-dot(cc,cc)*0.55*vig;
  if(grain>0.)c+=(h(u*vec2(1931.,1733.)+time)-0.5)*0.05*grain;
  if(vlook>0.){float L0=lu(c);c+=(h(vU*vec2(1931.,1733.)+fract(time*7.))-0.5)*0.022*(1.2-L0);} /* sensor noise, stronger in shadows */
