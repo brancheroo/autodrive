@@ -478,10 +478,17 @@ function biome(lat,lon,date){
 // ============================================================ RENDERER / SCENE
 const canvas=$('view');
 const GPU_MODE=!!window.__GPU;const renderer=GPU_MODE?new __GPU.WebGPURenderer({canvas,antialias:false /* VRAM: MSAA is ~4× the colour+depth memory; FXAA (post) smooths edges */}):new THREE.WebGLRenderer({canvas,antialias:false /* antialiasing off (user request; saves VRAM) */,logarithmicDepthBuffer:true}); /* WebGPU mode: see the boot script at the top */
+/* Safari drops the WebGL context when the page needs too much GPU memory or a frame stalls its GPU process; the picture then
+   freezes on the last frame. Recover instead: switch to safe settings (Low graphics, no Graphics+ effects, no photographed sky) and reload.
+   A second loss in safe mode does not loop: it just says so. */
+if(!GPU_MODE)canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();let safe=false;try{safe=localStorage.getItem('gpusafe')==='1';localStorage.setItem('gpusafe','1');localStorage.setItem('gfx','low');localStorage.setItem('realsky','0');const g=JSON.parse(localStorage.getItem('gfxplus')||'{}');g.on=0;localStorage.setItem('gfxplus',JSON.stringify(g))}catch(x){}
+ const d=document.createElement('div');d.style.cssText='position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.75);color:#fff;font:16px system-ui;z-index:99999;text-align:center;padding:20px';
+ d.textContent=safe?'The browser reset the graphics again. Try closing other tabs, then reload.':'The browser reset the graphics. Restarting with lighter settings…';document.body.appendChild(d);if(!safe)setTimeout(()=>location.reload(),1200)},false);
+if(!GPU_MODE)setTimeout(()=>{try{localStorage.removeItem('gpusafe')}catch(e){}},180000); /* 3 stable minutes: a later loss may auto-recover again */
 if(GPU_MODE){renderer.getContext=()=>({getContextAttributes:()=>({}),getProgramParameter:()=>true,getAttachedShaders:()=>[]});renderer.capabilities=renderer.capabilities||{isWebGL2:true,maxTextureSize:8192,getMaxAnisotropy:()=>8};renderer.info=renderer.info||{};renderer.info.programs=renderer.info.programs||[];if(!renderer.readRenderTargetPixels)renderer.readRenderTargetPixels=()=>{};if(!renderer.compile)renderer.compile=()=>{};renderer.init().catch(e=>{window.GPUERR=String(e)})}
 // quality tier from device capability; dynamic resolution keeps frame rate ≥ ~50 fps
 const HIGH=(navigator.deviceMemory||8)>=8&&(navigator.hardwareConcurrency||8)>=8&&renderer.capabilities.maxTextureSize>=8192;
-const Q={maxPR:Math.min(devicePixelRatio*(HIGH?1.25:1),HIGH?2.5:1.5),minPR:Math.min(devicePixelRatio,HIGH?1.5:1.25),pr:Math.min(devicePixelRatio,HIGH?2:1.5),fps:60,t:0};
+const Q={maxPR:Math.min(devicePixelRatio*(HIGH&&!window.LOWMEM?1.25:1),HIGH&&!window.LOWMEM?2.5:1.5) /* Safari: at most 1.5× (a Retina window at 2.5× is a 5000×2800 frame before post buffers, enough for Safari to drop the GPU context) */,minPR:Math.min(devicePixelRatio,HIGH?1.5:1.25),pr:Math.min(devicePixelRatio,HIGH?2:1.5),fps:60,t:0};
 renderer.setPixelRatio(Q.pr);
 function adaptQuality(rdt){Q.fps=lerp(Q.fps,1/Math.max(rdt,1e-3),0.05);Q.t+=rdt;if(Q.t<1.5)return;Q.t=0;
  if(GPU_MODE&&FPSCAP.hz)return; /* capped WebGPU: 99zz scales resolution by measured GPU time instead */
@@ -594,8 +601,8 @@ function softBox(w,h,d,r){r=Math.min(r??0.012,w*0.45,h*0.45,d*0.45);const k=[w,h
 /* Radiance .hdr decoder (RGBE + RLE) -> {w,h,d: linear Float32 RGB}; used for the startup reflections and the photographed sky */
 function rgbeDecode(buf){const u=new Uint8Array(buf);let p=0,line='';const rl=()=>{line='';while(p<u.length&&u[p]!==10)line+=String.fromCharCode(u[p++]);p++;return line};
   while(rl().length);const m=rl().match(/-Y (\d+) \+X (\d+)/);if(!m)throw new Error('hdr header');const h=+m[1],w=+m[2],out=new Float32Array(w*h*3),sc=new Uint8Array(w*4);
-  for(let y=0;y<h;y++){if(u[p]===2&&u[p+1]===2&&!(u[p+2]&128)){p+=4;for(let ch=0;ch<4;ch++){let i=0;while(i<w){let n=u[p++];if(n>128){n-=128;const v=u[p++];while(n--)sc[(i++)*4+ch]=v}else while(n--)sc[(i++)*4+ch]=u[p++]}}}
-   else for(let i=0;i<w;i++){sc[i*4]=u[p++];sc[i*4+1]=u[p++];sc[i*4+2]=u[p++];sc[i*4+3]=u[p++]}
+  for(let y=0;y<h;y++){if(u[p]===2&&u[p+1]===2&&!(u[p+2]&128)){p+=4;for(let ch=0;ch<4;ch++){let i=0;while(i<w){if(p>=u.length)throw new Error('hdr truncated');let n=u[p++];if(n>128){n-=128;if(i+n>w)throw new Error('hdr run');const v=u[p++];while(n--)sc[(i++)*4+ch]=v}else{if(!n||i+n>w||p+n>u.length)throw new Error('hdr data');while(n--)sc[(i++)*4+ch]=u[p++]}}}} /* bounds-checked: a short or garbled download used to spin forever here (n=0 or past the end never advances i) */
+   else{if(p+w*4>u.length)throw new Error('hdr truncated');for(let i=0;i<w;i++){sc[i*4]=u[p++];sc[i*4+1]=u[p++];sc[i*4+2]=u[p++];sc[i*4+3]=u[p++]}}
    for(let i=0;i<w;i++){const e=sc[i*4+3],f=e?Math.pow(2,e-136):0,k=(y*w+i)*3;out[k]=sc[i*4]*f;out[k+1]=sc[i*4+1]*f;out[k+2]=sc[i*4+2]*f}}
   return {w,h,d:out}}
 {const pm=new THREE.PMREMGenerator(renderer);TEXSTAT.n++; /* 1k .hdr (1.4 MB) instead of the 22 MB tonemapped JPG: same sky, same exposure as the in-ride photographed sky */
@@ -5721,9 +5728,9 @@ window.renderPerception=function(){const G=game;if(!G||!G.route)return;const are
 <script>/* mods/03-quality.js */
 /* Graphics quality setting (Low / High / Ultra) on the start screen and HUD, plus a small FPS readout. */
 (function(){
- const PRE={low:{maxPR:1,minPR:Math.min(devicePixelRatio,0.75),shadow:1024,shadows:true},high:{maxPR:Math.min(devicePixelRatio,2),minPR:Math.min(devicePixelRatio,1.25),shadow:2048,shadows:true},ultra:{maxPR:Math.min(devicePixelRatio*1.25,2.5),minPR:Math.min(devicePixelRatio,1.5),shadow:4096,shadows:true}};
+ const PRE={low:{maxPR:1,minPR:Math.min(devicePixelRatio,0.75),shadow:1024,shadows:true},high:{maxPR:Math.min(devicePixelRatio,window.LOWMEM?1.5:2),minPR:Math.min(devicePixelRatio,1.25),shadow:2048,shadows:true},ultra:{maxPR:Math.min(devicePixelRatio*1.25,2.5),minPR:Math.min(devicePixelRatio,1.5),shadow:4096,shadows:true}};
  if(window.__GPU)for(const P of Object.values(PRE)){P.maxPR=Math.min(P.maxPR,1);P.minPR=Math.min(P.minPR,0.75);P.shadow=Math.min(P.shadow,2048)} /* WebGPU: the same scene costs the GPU ~2x WebGL here (43–68 ms a frame at Ultra 1.5x, freezing on every spike); render at most 1:1 CSS pixels, let the scaler go down to 0.75x, 2048² sun shadows */
- let cur='high';try{cur=localStorage.getItem('gfx')||(HIGH?'ultra':'high')}catch(e){}
+ let cur='high';try{cur=localStorage.getItem('gfx')||(HIGH&&!window.LOWMEM?'ultra':'high')}catch(e){} /* Safari starts on High, not Ultra */
  function apply(k){cur=PRE[k]?k:'high';const P=PRE[cur];Q.maxPR=P.maxPR;Q.minPR=P.minPR;Q.pr=Math.min(Math.max(Q.pr,P.minPR),P.maxPR);renderer.setPixelRatio(Q.pr);try{resize()}catch(e){}
   if(typeof sun!=='undefined'&&sun.shadow&&sun.shadow.mapSize.x!==P.shadow){sun.shadow.mapSize.set(P.shadow,P.shadow);if(sun.shadow.map){sun.shadow.map.dispose();sun.shadow.map=null}}
   try{localStorage.setItem('gfx',cur)}catch(e){}const s=document.getElementById('gfxSel');if(s)s.value=cur;const b=document.getElementById('gfxBtn');if(b)b.textContent='🖥 '+cur[0].toUpperCase()+cur.slice(1)}
@@ -14553,7 +14560,7 @@ float PCSSsun(sampler2D sm,vec4 sc){float z=sc.z;float bs=0.,bn=0.;
   return oc?'kloofendal_overcast_puresky':'kloofendal_48d_partly_cloudy_puresky'}
  /* 2k Radiance .hdr (~7 MB) instead of the 18-54 MB tonemapped JPGs: decoded here (RGBE + RLE) and tone-mapped into an 8-bit sky */
  const rgbe=rgbeDecode;
- function load(name){loading=name;fetch('https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/'+name+'_2k.hdr').then(r=>{if(!r.ok)throw new Error(r.status);return r.arrayBuffer()}).then(buf=>{try{const H0=rgbe(buf),w=H0.w,h=H0.h,c=document.createElement('canvas');c.width=w;c.height=h;const x=c.getContext('2d'),id=x.createImageData(w,h),D=H0.d;
+ function load(name){loading=name;const RS=window.LOWMEM||(typeof HIGH!=='undefined'&&!HIGH)?'1k':'2k';fetch('https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/'+RS+'/'+name+'_'+RS+'.hdr').then(r=>{if(!r.ok)throw new Error(r.status);return r.arrayBuffer()}).then(buf=>{try{const H0=rgbe(buf),w=H0.w,h=H0.h,c=document.createElement('canvas');c.width=w;c.height=h;const x=c.getContext('2d'),id=x.createImageData(w,h),D=H0.d;
    let sum=0;for(let k=0;k<D.length;k+=3*97)sum+=D[k]*0.2+D[k+1]*0.7+D[k+2]*0.1;const avg=sum/(D.length/(3*97))||1,ex=0.38/avg; /* auto-exposure per photo: night photos stay dark relative to day by the game's own lighting */
    const night=/night|moonless/.test(name),EX=night?Math.min(ex,6):ex;for(let i=0,j=0;i<D.length;i+=3,j+=4)for(let ch=0;ch<3;ch++){const v=1-Math.exp(-D[i+ch]*EX*(night?0.35:1));id.data[j+ch]=255*Math.pow(v,1/2.2)}for(let j=3;j<id.data.length;j+=4)id.data[j]=255;x.putImageData(id,0,0);const im=c;
    /* the photo's sun: brightest spot of a small copy (upper half) -> its azimuth; horizon band -> fog colour */
