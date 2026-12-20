@@ -485,6 +485,34 @@ if(!GPU_MODE)canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();l
  const d=document.createElement('div');d.style.cssText='position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.75);color:#fff;font:16px system-ui;z-index:99999;text-align:center;padding:20px';
  d.textContent=safe?'The browser reset the graphics again. Try closing other tabs, then reload.':'The browser reset the graphics. Restarting with lighter settings…';document.body.appendChild(d);if(!safe)setTimeout(()=>location.reload(),1200)},false);
 if(!GPU_MODE)setTimeout(()=>{try{localStorage.removeItem('gpusafe')}catch(e){}},180000); /* 3 stable minutes: a later loss may auto-recover again */
+/* Safari: three's shader error check asks the GPU process for each program's link log right after linking, which makes the
+   page wait for every compile in turn. Without it the compiles run in the background and glWarm() below collects them. */
+if(!GPU_MODE&&/Apple/.test(navigator.vendor||''))renderer.debug.checkShaderErrors=false;
+/* Ride start (WebGL): compile every material's shader program behind the loading screen, a few per frame, before the first ride
+   frame. Otherwise the first frame builds ~190 programs at once, which on Safari (Metal) blocks the page long enough to look frozen.
+   With KHR_parallel_shader_compile it only collects programs the driver reports finished; without it, collects for up to 40 ms per frame (each waits for its own compile). The ride does not draw meanwhile: the loading screen covers it. */
+window.glWarm=async function(onp){if(GPU_MODE)return;window.__WARMING=true;try{const gl=renderer.getContext(),ext=gl.getExtension('KHR_parallel_shader_compile');
+ try{renderer.compile(scene,camera)}catch(e){console.warn('glWarm compile',e)}
+ const P=renderer.info.programs||[],todo=P.slice(),n0=todo.length,t0=performance.now();let k=0;
+ while(todo.length&&performance.now()-t0<60000){const f0=performance.now();
+  for(let i=0;i<todo.length&&performance.now()-f0<40;){const q=todo[i];let ready=true;if(ext&&q.program)try{ready=gl.getProgramParameter(q.program,ext.COMPLETION_STATUS_KHR)}catch(e){}
+   if(ready){try{if(q.program)q.getUniforms()}catch(e){}todo.splice(i,1);k++}else i++}
+  if(onp)onp(k,n0+99);await new Promise(r=>requestAnimationFrame(r))}
+ const T=new Set();scene.traverse(o=>{const ms=o.material?(Array.isArray(o.material)?o.material:[o.material]):[];for(const m of ms)for(const key in m){const v=m[key];if(v&&v.isTexture&&!v.isRenderTargetTexture)T.add(v)}});
+ const tl=[...T],nt=tl.length;let kt=0; /* textures upload on first use too: do it here, within a budget per frame */
+ while(tl.length&&performance.now()-t0<90000){const f0=performance.now();while(tl.length&&performance.now()-f0<30){try{renderer.initTexture(tl.pop())}catch(e){}kt++}if(onp)onp(n0+kt,n0+nt);await new Promise(r=>requestAnimationFrame(r))}
+ window.GLWARM={n:n0,t:nt,ms:Math.round(performance.now()-t0),ext:!!ext}}finally{window.__WARMING=false}};
+/* Hang tracker: if the page stops responding (Safari kills or the user reloads a frozen tab) no pagehide fires and the last
+   heartbeat stays marked "running". The next load then starts in safe settings and says where it stopped. */
+window.HB_=(()=>{let last=0;const K='hb';const put=(o)=>{try{localStorage.setItem(K,JSON.stringify(o))}catch(e){}};let st={run:1,ph:'start',ts:Date.now()};
+ let prev=null;try{prev=JSON.parse(localStorage.getItem(K)||'null')}catch(e){}
+ if(prev&&prev.run&&Date.now()-prev.ts<15*60000&&!GPU_MODE){let safe=false;try{safe=localStorage.getItem('hangsafe')==='1';localStorage.setItem('hangsafe','1');localStorage.setItem('gfx','low');localStorage.setItem('realsky','0');const g=JSON.parse(localStorage.getItem('gfxplus')||'{}');g.on=0;localStorage.setItem('gfxplus',JSON.stringify(g))}catch(x){}
+  const msg=(safe?'The game stopped responding again':'The game stopped responding last time')+' (while: '+prev.ph+(prev.p?', '+prev.p+' shader programs':'')+(prev.f?', frame '+prev.f:'')+'). '+(safe?'Already in light settings.':'Starting in light settings this time.');
+  window.HANGMSG=msg;addEventListener('DOMContentLoaded',()=>{const d=document.createElement('div');d.textContent='⚠️ '+msg+' (tap to dismiss)';d.style.cssText='position:fixed;left:50%;top:12px;transform:translateX(-50%);z-index:99999;background:#3a2a10;color:#ffe9c2;border:1px solid #a37a34;border-radius:10px;padding:8px 14px;font:13px system-ui;max-width:86vw;cursor:pointer';d.onclick=()=>d.remove();document.body.appendChild(d)})}
+ put(st);const end=()=>{st.run=0;put(st)},resume=()=>{st.run=1;st.ts=Date.now();put(st)};
+ addEventListener('pagehide',end);document.addEventListener('visibilitychange',()=>document.hidden?end():resume());
+ setTimeout(()=>{try{localStorage.removeItem('hangsafe')}catch(e){}},300000);
+ return {phase(ph){st.ph=ph;st.ts=Date.now();if(!document.hidden){st.run=1;put(st)}},beat(f){const t=Date.now();if(t-last<1000||document.hidden)return;last=t;st.ts=t;st.f=f;st.p=(renderer.info.programs||[]).length;st.run=1;put(st)}}})();
 if(GPU_MODE){renderer.getContext=()=>({getContextAttributes:()=>({}),getProgramParameter:()=>true,getAttachedShaders:()=>[]});renderer.capabilities=renderer.capabilities||{isWebGL2:true,maxTextureSize:8192,getMaxAnisotropy:()=>8};renderer.info=renderer.info||{};renderer.info.programs=renderer.info.programs||[];if(!renderer.readRenderTargetPixels)renderer.readRenderTargetPixels=()=>{};if(!renderer.compile)renderer.compile=()=>{};renderer.init().catch(e=>{window.GPUERR=String(e)})}
 // quality tier from device capability; dynamic resolution keeps frame rate ≥ ~50 fps
 const HIGH=(navigator.deviceMemory||8)>=8&&(navigator.hardwareConcurrency||8)>=8&&renderer.capabilities.maxTextureSize>=8192;
@@ -605,11 +633,14 @@ function rgbeDecode(buf){const u=new Uint8Array(buf);let p=0,line='';const rl=()
    else{if(p+w*4>u.length)throw new Error('hdr truncated');for(let i=0;i<w;i++){sc[i*4]=u[p++];sc[i*4+1]=u[p++];sc[i*4+2]=u[p++];sc[i*4+3]=u[p++]}}
    for(let i=0;i<w;i++){const e=sc[i*4+3],f=e?Math.pow(2,e-136):0,k=(y*w+i)*3;out[k]=sc[i*4]*f;out[k+1]=sc[i*4+1]*f;out[k+2]=sc[i*4+2]*f}}
   return {w,h,d:out}}
+const ENVW=HIGH?1024:512; /* source width of every reflection map (startup and photographed skies): keeps one shader variant */
+if(!GPU_MODE)try{const c=document.createElement('canvas');c.width=ENVW;c.height=ENVW/2;const x=c.getContext('2d'),g=x.createLinearGradient(0,0,0,ENVW/2);g.addColorStop(0,'#6f93c4');g.addColorStop(0.48,'#c9d6e3');g.addColorStop(0.52,'#7d7a72');g.addColorStop(1,'#3d3b37');x.fillStyle=g;x.fillRect(0,0,ENVW,ENVW/2);
+ const t=new THREE.CanvasTexture(c);t.encoding=THREE.sRGBEncoding;t.mapping=THREE.EquirectangularReflectionMapping;const pm=new THREE.PMREMGenerator(renderer);if(!scene.environment)scene.environment=pm.fromEquirectangular(t).texture;t.dispose();pm.dispose()}catch(e){} /* placeholder sky reflections until the photo arrives, same size: swapping it later changes no shader */
 {const pm=new THREE.PMREMGenerator(renderer);TEXSTAT.n++; /* 1k .hdr (1.4 MB) instead of the 22 MB tonemapped JPG: same sky, same exposure as the in-ride photographed sky */
  fetch('https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/kloofendal_48d_partly_cloudy_puresky_1k.hdr').then(r=>{if(!r.ok)throw new Error(r.status);return r.arrayBuffer()}).then(buf=>{const H0=rgbeDecode(buf),D=H0.d,c=document.createElement('canvas');c.width=H0.w;c.height=H0.h;const x=c.getContext('2d'),id=x.createImageData(H0.w,H0.h);
   let sum=0;for(let k=0;k<D.length;k+=3*97)sum+=D[k]*0.2+D[k+1]*0.7+D[k+2]*0.1;const EX=0.38/(sum/(D.length/(3*97))||1);
   for(let i=0,j=0;i<D.length;i+=3,j+=4){for(let ch=0;ch<3;ch++)id.data[j+ch]=255*Math.pow(1-Math.exp(-D[i+ch]*EX),1/2.2);id.data[j+3]=255}x.putImageData(id,0,0);
-  let cv=c;if(!HIGH){cv=document.createElement('canvas');cv.width=512;cv.height=256;cv.getContext('2d').drawImage(c,0,0,512,256)} /* Low graphics: a 512×256 copy converts without a hitch */
+  let cv=c;if(c.width!==ENVW){cv=document.createElement('canvas');cv.width=ENVW;cv.height=ENVW/2;cv.getContext('2d').drawImage(c,0,0,ENVW,ENVW/2)} /* Low graphics: a 512×256 copy converts without a hitch */
   const src=new THREE.CanvasTexture(cv);src.encoding=THREE.sRGBEncoding;src.mapping=THREE.EquirectangularReflectionMapping;if(!scene.environment||!scene.environment.userData.realsky)scene.environment=pm.fromEquirectangular(src).texture;src.dispose();TEXSTAT.ok++}).catch(()=>TEXSTAT.fail++)}
 
 // ============================================================ MATERIALS
@@ -3567,7 +3598,7 @@ let lastT=performance.now(),uiT=0,scrT=0,tileT=0,spawnT=0;
    near 1 GB); WebGL defaults to uncapped. localStorage fpsCap = '30' | '60' | '0' (off) overrides. */
 const FPSCAP={last:0,hz:(()=>{let v=null;try{v=localStorage.getItem('fpsCap')}catch(e){}if(v!==null&&v!=='')return +v||0;return window.__GPU?120:0})()};
 function step(){
- requestAnimationFrame(step);window.__FRN=(window.__FRN|0)+1;if(window.cvRect){const el=document.getElementById('cvCam'),w=document.getElementById('cvWrap');window.__cvHid=!!w&&(w.style.display==='none'||getComputedStyle(w).visibility==='hidden');if(el)cvRect(el)} /* panel visibility and size read once, before this frame changes the page */if(FPSCAP.hz){const t=performance.now();if(t-FPSCAP.last<1000/FPSCAP.hz-3){if(FPSCAP.idle)try{FPSCAP.idle()}catch(e){}return}FPSCAP.last=t}modCall('frame');try{riderView()}catch(e){}
+ requestAnimationFrame(step);window.__FRN=(window.__FRN|0)+1;HB_.beat(window.__FRN);if(window.__WARMING)return;if(window.cvRect){const el=document.getElementById('cvCam'),w=document.getElementById('cvWrap');window.__cvHid=!!w&&(w.style.display==='none'||getComputedStyle(w).visibility==='hidden');if(el)cvRect(el)} /* panel visibility and size read once, before this frame changes the page */if(FPSCAP.hz){const t=performance.now();if(t-FPSCAP.last<1000/FPSCAP.hz-3){if(FPSCAP.idle)try{FPSCAP.idle()}catch(e){}return}FPSCAP.last=t}modCall('frame');try{riderView()}catch(e){}
  const now=performance.now();const rawDt=Math.min(0.5,(now-lastT)/1000);let rdt=Math.min(0.1,rawDt);lastT=now;
  if(!game||!game.route){if(!game)showroom(rdt);renderer.render(scene,camera);return}
  const G=game,e=G.ego,spec=G.spec;
@@ -4370,7 +4401,7 @@ setupAddr($('aStart'),r=>{addrA=r;checkGo()});setupAddr($('aEnd'),r=>{addrB=r;ch
  let A=defA,B=defB;try{const L=JSON.parse(localStorage.getItem('lastTrip')||'null');if(L&&L.a&&L.b&&isFinite(L.a.lat)&&isFinite(L.b.lat)){A=L.a;B=L.b}}catch(e){} /* last trip used; built-in defaults on first run */
  addrA=A;addrB=B;$('aStart').value=A.label;$('aEnd').value=B.label;$('aStart').classList.add('ok');$('aEnd').classList.add('ok');checkGo()}
 $('go').onclick=async()=>{
- $('msg').textContent='';$('load').style.display='flex';$('loadTxt').textContent='Planning route…';
+ $('msg').textContent='';$('load').style.display='flex';$('loadTxt').textContent='Planning route…';HB_.phase('planning route');
  try{const route=await getRoute(addrA,addrB);if(route.total<50)throw new Error('Start and destination are too close');
   scene.remove(showCar);scene.remove(showGround);ground.visible=true;
   const E=ENERGY[selCar.id];let finalRoute=route;buildEnergyProfile(route,E);$('loadTxt').textContent='Sampling elevation along the route for energy planning…';await enrichElevation(route,E);const soc0=startSoc();
@@ -4390,7 +4421,8 @@ $('go').onclick=async()=>{
   $('loadTxt').textContent='Loading terrain elevation…';terrReadyLL(addrA.lat,addrA.lon);await waitFor(()=>terrReadyLL(addrA.lat,addrA.lon),10000);TERR.ref=elevLL(addrA.lat,addrA.lon)??0;
   {const [fx,fy]=terrTileOf(addrA.lat,addrA.lon);for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++)loadTerr(Math.floor(fx)+i,Math.floor(fy)+j)}
   const k=tileKey(addrA.lat,addrA.lon);await Promise.race([fetchTile(k),sleep(20000)]);await waitFor(()=>tileTerrReady(k),8000);
-  game=null;startGame(selCar,selColor,addrA,addrB,route2);buildTile(k);
+  HB_.phase('building the start of the ride');  game=null;startGame(selCar,selColor,addrA,addrB,route2);buildTile(k);
+  if(!window.__GPU&&game&&window.glWarm){HB_.phase('preparing graphics');const wasP=game.paused;game.paused=true;$('loadTxt').textContent='Preparing graphics…';await sleep(400);await glWarm((k,n)=>{$('loadTxt').textContent='Preparing graphics… '+k+' / '+n});if(game)game.paused=wasP;HB_.phase('riding')}
   if(window.__GPU&&game){$('loadTxt').textContent='Preparing graphics…';const wasP=game.paused;game.paused=true;await sleep(300);const lbg=$('load').style.background;$('load').style.background='rgb(5,8,12)'; /* opaque: the camera turns behind it */if(window.gpuWarm)await gpuWarm();else await sleep(900);$('load').style.background=lbg;if(game){game.paused=wasP;if(window.GPULOG)GPULOG.log('loadScreenHidden')}} /* WebGPU compiles shaders and uploads textures during the first second of a trip: let that happen behind the loading screen, with the car held still */
   $('load').style.display='none'}
  catch(err){$('load').style.display='none';$('msg').textContent='Could not start: '+err.message}};
@@ -14567,7 +14599,8 @@ float PCSSsun(sampler2D sm,vec4 sc){float z=sc.z;float bs=0.,bn=0.;
    const sw=256,sh=128,s2=document.createElement('canvas');s2.width=sw;s2.height=sh;const y2=s2.getContext('2d');y2.drawImage(im,0,0,sw,sh);const d=y2.getImageData(0,0,sw,sh).data;let best=-1,bu=0.25;
    for(let j=0;j<sh/2;j++)for(let i=0;i<sw;i++){const k=(j*sw+i)*4,l=d[k]+d[k+1]+d[k+2];if(l>best){best=l;bu=(i+0.5)/sw}}
    let r=0,g=0,b=0,n=0;for(let j=Math.floor(sh*0.47);j<Math.floor(sh*0.5);j++)for(let i=0;i<sw;i++){const k=(j*sw+i)*4;r+=d[k];g+=d[k+1];b+=d[k+2];n++}
-   const tex=new THREE.CanvasTexture(c);tex.encoding=THREE.sRGBEncoding;tex.mapping=THREE.EquirectangularReflectionMapping;const env=pm.fromEquirectangular(tex).texture;
+   const tex=new THREE.CanvasTexture(c);tex.encoding=THREE.sRGBEncoding;tex.mapping=THREE.EquirectangularReflectionMapping;let es=tex;if(c.width!==ENVW){const e2=document.createElement('canvas');e2.width=ENVW;e2.height=ENVW/2;e2.getContext('2d').drawImage(c,0,0,ENVW,ENVW/2);es=new THREE.CanvasTexture(e2);es.encoding=THREE.sRGBEncoding;es.mapping=THREE.EquirectangularReflectionMapping} /* same reflection-map size as the startup one: a different size changes every material's shader and recompiles them all mid-ride */
+   const env=pm.fromEquirectangular(es).texture;if(es!==tex)es.dispose();
    C.set(name,{tex,env,phi:bu*Math.PI*2,hor:new THREE.Color(r/n/255,g/n/255,b/n/255).convertSRGBToLinear()});
    for(const [k,v] of C)if(C.size>2&&k!==name&&k!==curName){v.tex.dispose();v.env.dispose();C.delete(k)} /* keep at most the shown sky and the incoming one */
   }catch(err){console.warn('realsky',err)}loading=null}).catch(()=>{loading=null})}
