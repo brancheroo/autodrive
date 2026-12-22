@@ -5,7 +5,7 @@
    In WebGPU mode this turns the rest of the page into inert text, loads three r159 (the last classic build) plus its WebGPURenderer module (whose
    `import 'three'` is mapped onto that same global THREE through an import map), then rebuilds this page without the
    r149 script so the game builds a WebGPURenderer instead. Falls back to WebGL if the browser has no WebGPU. */
-(function(){if(window.__GPUBOOT)return;let want=true;const apple=/Apple/.test(navigator.vendor||'');try{const sv=localStorage.getItem('renderer');want=/[?&]renderer=webgpu/.test(location.search)||(!apple&&sv!=='webgl');const hb=JSON.parse(localStorage.getItem('hb')||'null');if(hb&&hb.run&&hb.gpu&&Date.now()-hb.ts<15*60000&&!/[?&]renderer=webgpu/.test(location.search)){want=false;localStorage.setItem('renderer','webgl')}}catch(e){want=!apple} /* Apple: WebGPU only with ?renderer=webgpu in the address (a saved choice kept Safari on WebGPU, which froze mid-ride); anywhere, a WebGPU session that stopped responding falls back to WebGL next load */ /* Safari (every Apple WebKit browser, iOS Chrome included) has WebGPU by default since Safari 26, and the WebGPU path froze there a few seconds into a ride: WebGL unless WebGPU is chosen explicitly */ /* WebGPU by default wherever the browser has it (2026-11-07); WebGL with ?renderer=webgl, a saved WebGL choice, or no WebGPU */
+(function(){if(window.__GPUBOOT)return;let want=true;try{const sv=localStorage.getItem('renderer');want=/[?&]renderer=webgpu/.test(location.search)||sv!=='webgl'}catch(e){} /* WebGPU wherever the browser has it, Safari included (user choice 2026-12-22) */ /* Safari (every Apple WebKit browser, iOS Chrome included) has WebGPU by default since Safari 26, and the WebGPU path froze there a few seconds into a ride: WebGL unless WebGPU is chosen explicitly */ /* WebGPU by default wherever the browser has it (2026-11-07); WebGL with ?renderer=webgl, a saved WebGL choice, or no WebGPU */
  if(/[?&]renderer=webgl/.test(location.search))want=false;if(!want||!navigator.gpu)return;window.__GPUBOOT=1;document.write('<plaintext id="gpuInert" style="display:none">'); /* the rest of this file becomes inert text; the page finishes parsing normally (window.stop() left Chrome never painting) */
  (async()=>{try{const ad=await navigator.gpu.requestAdapter();if(!ad)throw new Error('no WebGPU adapter');
   const html=await (await fetch(location.href,{cache:'no-store'})).text();
@@ -19,6 +19,10 @@
    if(M.InstanceNode){const su=M.InstanceNode.prototype.setup;M.InstanceNode.prototype.setup=function(b){if(this.instanceMatrix&&this.instanceMatrix.count>1000)this.count=Math.max(this.count,this.instanceMatrix.count);return su.call(this,b)}} /* r175 picks a 64 KB uniform buffer from the count at first draw; the game's instanced meshes start at 0 and grow to 60,000, so decide by capacity */
    {const sg=new T.Sprite().geometry;sg.dispose=function(){}} /* every Sprite shares one geometry; the game's cleanup disposes it, which on WebGPU destroys the buffer all other sprites still use */
    window.__GPU={WebGPURenderer:M.WebGPURenderer,rev:M.REVISION,InstanceNode:M.InstanceNode};
+   /* 2D canvases on the CPU in WebGPU mode: the game draws its textures (facades, signs, screens) on 2D canvases, and a GPU-backed
+      canvas can only be read back once the GPU process has finished its queued work, which while pipelines are building took a
+      minute in a profile and froze the ride. CPU canvases read back immediately and their pixels go up with writeTexture. */
+   for(const C of [window.HTMLCanvasElement,window.OffscreenCanvas])if(C){const gc=C.prototype.getContext;C.prototype.getContext=function(t,o){return gc.call(this,t,t==='2d'?Object.assign({willReadFrequently:true},o||{}):o)}}
   const out=html.replace(/<script src="https:\/\/cdn\.jsdelivr\.net\/npm\/three@0\.149\.0\/build\/three\.min\.js"><\/script>/,'');
   if(document.readyState!=='complete')await new Promise(r=>addEventListener('load',r,{once:true})); /* let the inert page finish loading first, so the game's own load checks run straight away */
   /* rebuild the page from the fetched HTML, then run its scripts in order (document.write is ignored after window.stop) */
@@ -506,14 +510,45 @@ window.glWarm=async function(onp){if(GPU_MODE)return;window.__WARMING=true;try{c
    heartbeat stays marked "running". The next load then starts in safe settings and says where it stopped. */
 window.HB_=(()=>{let last=0;const K='hb';const put=(o)=>{try{localStorage.setItem(K,JSON.stringify(o))}catch(e){}};let st={run:1,ph:'start',ts:Date.now(),gpu:GPU_MODE?1:0};
  let prev=null;try{prev=JSON.parse(localStorage.getItem(K)||'null')}catch(e){}
+ if(prev&&prev.run&&Date.now()-prev.ts<15*60000&&GPU_MODE){const msg='The game stopped responding last time (while: '+prev.ph+(prev.w?', '+prev.w:'')+(prev.f?', frame '+prev.f:'')+(prev.pipes?', '+prev.pipes+' GPU pipelines':'')+'). Staying on WebGPU; if it happens again, a screenshot of this note helps.';window.HANGMSG=msg;addEventListener('DOMContentLoaded',()=>{const d=document.createElement('div');d.textContent='⚠️ '+msg+' (tap to dismiss)';d.style.cssText='position:fixed;left:50%;top:12px;transform:translateX(-50%);z-index:99999;background:#3a2a10;color:#ffe9c2;border:1px solid #a37a34;border-radius:10px;padding:8px 14px;font:13px system-ui;max-width:86vw;cursor:pointer';d.onclick=()=>d.remove();document.body.appendChild(d)})}
  if(prev&&prev.run&&Date.now()-prev.ts<15*60000&&!GPU_MODE){let safe=false;try{safe=localStorage.getItem('hangsafe')==='1';localStorage.setItem('hangsafe','1');localStorage.setItem('gfx','low');localStorage.setItem('realsky','0');const g=JSON.parse(localStorage.getItem('gfxplus')||'{}');g.on=0;localStorage.setItem('gfxplus',JSON.stringify(g))}catch(x){}
-  const msg=(safe?'The game stopped responding again':'The game stopped responding last time')+' (while: '+prev.ph+(prev.p?', '+prev.p+' shader programs':'')+(prev.f?', frame '+prev.f:'')+(prev.gpu?', WebGPU renderer — switched to WebGL':'')+'). '+(safe?'Already in light settings.':'Starting in light settings this time.');
+  const msg=(safe?'The game stopped responding again':'The game stopped responding last time')+' (while: '+prev.ph+(prev.p?', '+prev.p+' shader programs':'')+(prev.f?', frame '+prev.f:'')+(prev.w?', '+prev.w:'')+(prev.gpu?', WebGPU':'')+'). '+(safe?'Already in light settings.':'Starting in light settings this time.');
   window.HANGMSG=msg;addEventListener('DOMContentLoaded',()=>{const d=document.createElement('div');d.textContent='⚠️ '+msg+' (tap to dismiss)';d.style.cssText='position:fixed;left:50%;top:12px;transform:translateX(-50%);z-index:99999;background:#3a2a10;color:#ffe9c2;border:1px solid #a37a34;border-radius:10px;padding:8px 14px;font:13px system-ui;max-width:86vw;cursor:pointer';d.onclick=()=>d.remove();document.body.appendChild(d)})}
  put(st);const end=()=>{st.run=0;put(st)},resume=()=>{st.run=1;st.ts=Date.now();put(st)};
  addEventListener('pagehide',end);document.addEventListener('visibilitychange',()=>document.hidden?end():resume());
  setTimeout(()=>{try{localStorage.removeItem('hangsafe')}catch(e){}},300000);
- return {phase(ph){st.ph=ph;st.ts=Date.now();if(!document.hidden){st.run=1;put(st)}},beat(f){const t=Date.now();if(t-last<1000||document.hidden)return;last=t;st.ts=t;st.f=f;st.p=(renderer.info.programs||[]).length;st.run=1;put(st)}}})();
-if(GPU_MODE){renderer.getContext=()=>({getContextAttributes:()=>({}),getProgramParameter:()=>true,getAttachedShaders:()=>[]});renderer.capabilities=renderer.capabilities||{isWebGL2:true,maxTextureSize:8192,getMaxAnisotropy:()=>8};renderer.info=renderer.info||{};renderer.info.programs=renderer.info.programs||[];if(!renderer.readRenderTargetPixels)renderer.readRenderTargetPixels=()=>{};if(!renderer.compile)renderer.compile=()=>{};renderer.init().catch(e=>{window.GPUERR=String(e)})}
+ return {st,mark(w){st.w=w;st.ts=Date.now();if(!document.hidden){st.run=1;put(st)}},unmark(){st.w=''},phase(ph){st.ph=ph;st.ts=Date.now();if(!document.hidden){st.run=1;put(st)}},beat(f){const t=Date.now();if(t-last<1000||document.hidden)return;last=t;st.ts=t;st.f=f;st.p=(renderer.info.programs||[]).length;if(window.GPUSTAT)st.pipes=GPUSTAT.pipes;st.run=1;put(st)}}})();
+if(GPU_MODE){renderer.getContext=()=>({getContextAttributes:()=>({}),getProgramParameter:()=>true,getAttachedShaders:()=>[]});renderer.capabilities=renderer.capabilities||{isWebGL2:true,maxTextureSize:8192,getMaxAnisotropy:()=>8};renderer.info=renderer.info||{};renderer.info.programs=renderer.info.programs||[];if(!renderer.readRenderTargetPixels)renderer.readRenderTargetPixels=()=>{};if(!renderer.compile)renderer.compile=()=>{};renderer.init().then(gpuWatch).catch(e=>{window.GPUERR=String(e)})}
+/* WebGPU watch: times pipeline and shader creation (Safari compiles these synchronously; a slow one blocks the page), marks each so a hang
+   inside one is reported on the next load, shows a note for any stall over 2 s, and catches device loss and validation errors. */
+let gsT=0,gsP=0,gsM=0;function gpuStall(){const W=GPUSTAT,t=performance.now(),gap=gsT?t-gsT:0;gsT=t;if(gap>2000&&!document.hidden){const np=W.pipes-gsP,ms=W.pipeMs+W.shMs-gsM;W.stalls.push({gap:Math.round(gap),np,ms:Math.round(ms)});
+  const n=document.getElementById('errToast')||(()=>{const d=document.createElement('div');d.id='errToast';d.style.cssText='position:fixed;left:50%;bottom:120px;transform:translateX(-50%);z-index:9999;background:#2a2410;color:#ffe9c2;border:1px solid #a37a34;border-radius:10px;padding:8px 14px;font:13px system-ui;max-width:80vw;cursor:pointer';d.onclick=()=>d.remove();document.body.appendChild(d);return d})();
+  n.textContent='⏳ Graphics stalled '+(gap/1000).toFixed(1)+' s ('+np+' new GPU pipelines, '+(ms/1000).toFixed(1)+' s creating them'+(W.errs.length?', '+W.errs.length+' GPU errors':'')+')';clearTimeout(n._h);n._h=setTimeout(()=>n.remove(),9000)}
+ gsP=W.pipes;gsM=W.pipeMs+W.shMs}
+function gpuWatch(){const dev=renderer.backend&&renderer.backend.device;if(!dev)return;const W=window.GPUSTAT={pipes:0,pipeMs:0,maxPipe:0,shaders:0,shMs:0,errs:[],lost:null,stalls:[]};
+ const wrap=(name,label,cnt,ms)=>{const f=dev[name];if(typeof f!=='function')return;dev[name]=function(d){HB_.mark(label+' #'+(W[cnt]+1)+(d&&d.label?' '+d.label:''));const t=performance.now();try{return f.call(dev,d)}finally{const m=performance.now()-t;W[cnt]++;W[ms]+=m;if(m>W.maxPipe&&cnt==='pipes')W.maxPipe=m;HB_.unmark()}}};
+ wrap('createRenderPipeline','creating GPU render pipeline','pipes','pipeMs');wrap('createRenderPipelineAsync','starting GPU render pipeline','pipes','pipeMs');
+ /* Background pipeline builds: three only uses createRenderPipelineAsync inside compileAsync(); everywhere else Safari builds each new
+   pipeline synchronously, and a burst of them (a crash, a new street) blocked the page for seconds. Now every pipeline is built in the
+   background and an object whose pipeline is not ready yet is skipped for those few frames. localStorage gpuAsync='0' turns this off. */
+ /* canvas uploads without a GPU sync: copyExternalImageToTexture from a canvas waits until the GPU has finished all queued work
+    (a profile showed a 4×64 canvas taking 55 s while pipelines were still building, which looks like a freeze). Reading the canvas
+    on the CPU and handing the bytes to writeTexture queues the copy instead. Images and bitmaps keep the original path. */
+ {const TU=renderer.backend.textureUtils,cp=TU&&TU._copyImageToTexture;W.cpuCopies=0;if(typeof cp==='function'&&!(()=>{try{return localStorage.getItem('gpuCanvasCopy')==='1'}catch(e){return false}})())TU._copyImageToTexture=function(image,tex,desc,z,flipY){
+  const fmt=desc&&desc.format;if((fmt==='rgba8unorm'||fmt==='rgba8unorm-srgb')&&(image instanceof HTMLCanvasElement||(typeof OffscreenCanvas!=='undefined'&&image instanceof OffscreenCanvas))){let x=null;try{x=image.getContext('2d')}catch(e){}
+   if(x&&image.width>0&&image.height>0){const w=image.width,h=image.height;let d=x.getImageData(0,0,w,h).data;if(flipY){const row=w*4,f=new Uint8ClampedArray(d.length);for(let y=0;y<h;y++)f.set(d.subarray(y*row,(y+1)*row),(h-1-y)*row);d=f}
+    dev.queue.writeTexture({texture:tex,mipLevel:0,origin:{x:0,y:0,z:z||0}},d,{offset:0,bytesPerRow:w*4,rowsPerImage:h},{width:w,height:h,depthOrArrayLayers:1});W.cpuCopies++;return}}
+  return cp.apply(this,arguments)}}
+ W.pend=0;{const ca=dev.createRenderPipelineAsync;if(typeof ca==='function')dev.createRenderPipelineAsync=function(d){W.pend++;const pr=ca.call(this,d);pr.then(()=>W.pend--,e=>{W.pend--;if(W.errs.length<8)W.errs.push('pipeline: '+String(e&&e.message).slice(0,200))});return pr}}
+ W.skipped=0;let on=true;try{on=localStorage.getItem('gpuAsync')!=='0'}catch(e){}const B=renderer.backend,pu=B&&B.pipelineUtils;
+ if(on&&pu&&typeof pu.createRenderPipeline==='function'&&typeof B.draw==='function'){const cr=pu.createRenderPipeline;pu.createRenderPipeline=function(ro,pr){return cr.call(this,ro,pr||[])};
+  const dr=B.draw;B.draw=function(ro,info){const pd=ro.pipeline&&this.get(ro.pipeline);if(!pd||!pd.pipeline){W.skipped++;return}return dr.call(this,ro,info)};W.async=true}
+wrap('createComputePipeline','creating GPU compute pipeline','pipes','pipeMs');wrap('createShaderModule','compiling GPU shader','shaders','shMs');
+ dev.addEventListener('uncapturederror',e=>{const m=String(e.error&&e.error.message||e.error).slice(0,240);if(W.errs.length<8)W.errs.push(m);if(W.errs.length<=2)console.warn('WebGPU error',m)});
+ dev.lost.then(info=>{W.lost=(info.reason||'unknown')+': '+(info.message||'');HB_.phase('WebGPU device lost ('+W.lost.slice(0,80)+')');if(info.reason==='destroyed')return;
+  const d=document.createElement('div');d.style.cssText='position:fixed;inset:0;display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;background:rgba(0,0,0,.78);color:#fff;font:16px system-ui;z-index:99999;text-align:center;padding:20px';
+  d.innerHTML='<div>The browser reset the graphics device.</div><div style="font-size:12px;opacity:.7"></div><button style="font:15px system-ui;padding:8px 18px;border-radius:8px">Reload</button>';d.children[1].textContent=W.lost;d.querySelector('button').onclick=()=>location.reload();document.body.appendChild(d)})}
+
 // quality tier from device capability; dynamic resolution keeps frame rate ≥ ~50 fps
 const HIGH=(navigator.deviceMemory||8)>=8&&(navigator.hardwareConcurrency||8)>=8&&renderer.capabilities.maxTextureSize>=8192;
 const Q={maxPR:Math.min(devicePixelRatio*(HIGH&&!window.LOWMEM?1.25:1),HIGH&&!window.LOWMEM?2.5:1.5) /* Safari: at most 1.5× (a Retina window at 2.5× is a 5000×2800 frame before post buffers, enough for Safari to drop the GPU context) */,minPR:Math.min(devicePixelRatio,HIGH?1.5:1.25),pr:Math.min(devicePixelRatio,HIGH?2:1.5),fps:60,t:0};
@@ -3598,7 +3633,7 @@ let lastT=performance.now(),uiT=0,scrT=0,tileT=0,spawnT=0;
    near 1 GB); WebGL defaults to uncapped. localStorage fpsCap = '30' | '60' | '0' (off) overrides. */
 const FPSCAP={last:0,hz:(()=>{let v=null;try{v=localStorage.getItem('fpsCap')}catch(e){}if(v!==null&&v!=='')return +v||0;return window.__GPU?120:0})()};
 function step(){
- requestAnimationFrame(step);window.__FRN=(window.__FRN|0)+1;HB_.beat(window.__FRN);if(window.__WARMING)return;if(window.cvRect){const el=document.getElementById('cvCam'),w=document.getElementById('cvWrap');window.__cvHid=!!w&&(w.style.display==='none'||getComputedStyle(w).visibility==='hidden');if(el)cvRect(el)} /* panel visibility and size read once, before this frame changes the page */if(FPSCAP.hz){const t=performance.now();if(t-FPSCAP.last<1000/FPSCAP.hz-3){if(FPSCAP.idle)try{FPSCAP.idle()}catch(e){}return}FPSCAP.last=t}modCall('frame');try{riderView()}catch(e){}
+ requestAnimationFrame(step);window.__FRN=(window.__FRN|0)+1;HB_.beat(window.__FRN);if(window.GPUSTAT)gpuStall();if(window.__WARMING)return;if(window.cvRect){const el=document.getElementById('cvCam'),w=document.getElementById('cvWrap');window.__cvHid=!!w&&(w.style.display==='none'||getComputedStyle(w).visibility==='hidden');if(el)cvRect(el)} /* panel visibility and size read once, before this frame changes the page */if(FPSCAP.hz){const t=performance.now();if(t-FPSCAP.last<1000/FPSCAP.hz-3){if(FPSCAP.idle)try{FPSCAP.idle()}catch(e){}return}FPSCAP.last=t}modCall('frame');try{riderView()}catch(e){}
  const now=performance.now();const rawDt=Math.min(0.5,(now-lastT)/1000);let rdt=Math.min(0.1,rawDt);lastT=now;
  if(!game||!game.route){if(!game)showroom(rdt);renderer.render(scene,camera);return}
  const G=game,e=G.ego,spec=G.spec;
@@ -13358,8 +13393,11 @@ float PCSSsun(sampler2D sm,vec4 sc){float z=sc.z;float bs=0.,bn=0.;
   if(!BB.tdefer&&this.backend&&this.backend.updateTexture){BB.tdefer=true;const BE=this.backend,BUT=BE.updateTexture;BB.texDeferred=0;let tf=-1,tms=0;
    /* large image uploads (2048² facade/ground textures, ~10–30 ms each with mipmaps) are spread out: once a frame has
       spent 6 ms uploading, further big images wait for a later frame (the surface shows untextured for that moment) */
-   BE.updateTexture=function(tex,opt){if(tf!==BB.fr){tf=BB.fr;tms=0}const im=tex&&tex.image,big=im&&im.width*im.height>=1048576&&!tex.isRenderTargetTexture&&!tex.isDepthTexture;
-    if(big&&tms>6){BB.texDeferred++;window.GPULOG&&GPULOG.log('texDefer',im.width+'x'+im.height);requestAnimationFrame(()=>{tex.needsUpdate=true});return}
+   /* every canvas/image upload now shares the budget: Safari copies a 2D canvas to the GPU slowly, and the first ride frame
+      used to upload all of them at once (20 s of copyExternalImageToTexture in a profile). 8 ms a frame while riding, 40 ms
+      behind the loading screen; gpuWarm waits until nothing has been deferred for a few frames. */
+   BE.updateTexture=function(tex,opt){if(tf!==BB.fr){tf=BB.fr;tms=0}const im=tex&&tex.image,img=im&&!tex.isRenderTargetTexture&&!tex.isDepthTexture&&!tex.isDataTexture&&!im.data&&im.width>0;
+    if(img&&tms>(BB.warm||BB.warmTex?40:8)){BB.texDeferred++;BB.texDefF=BB.fr;window.GPULOG&&GPULOG.log('texDefer',im.width+'x'+im.height);requestAnimationFrame(()=>{tex.needsUpdate=true});return}
     const t0=performance.now();try{return BUT.call(this,tex,opt)}finally{tms+=performance.now()-t0}}}
   if(!BB.hooked&&this._nodes){BB.hooked=true;const N=this._nodes,G=N.getForRender;BB.evict=0;
    const C=N.nodeBuilderCache,CD=C.delete.bind(C),PEND=new Map();C.delete=function(k){BB.evict++;PEND.set('n'+k,{t:performance.now(),f:()=>{const st=C.get(k);if(st&&st.usedTimes<=0)CD(k)}});return false};
@@ -13432,6 +13470,7 @@ float PCSSsun(sampler2D sm,vec4 sc){float z=sc.z;float bs=0.,bn=0.;
  const UPW=new THREE.Vector3(0,1,0);let warmK=0;
  window.gpuWarm=async function(){BB.warm=true;warmK=0;const t0=performance.now();let lastN=BB.nb,quiet=performance.now();
   while(performance.now()-t0<2000){await new Promise(r=>requestAnimationFrame(r));if(BB.nb!==lastN){lastN=BB.nb;quiet=performance.now()}else if(performance.now()-quiet>400&&warmK>8)break}
+  {const t1=performance.now();BB.warmTex=true;const lt=document.getElementById('loadTxt');while(performance.now()-t1<25000&&((window.GPUSTAT&&GPUSTAT.pend>0)||BB.fr-(BB.texDefF||-9)<4)){if(lt&&window.GPUSTAT)lt.textContent='Preparing graphics… '+(GPUSTAT.pend>0?GPUSTAT.pend+' shaders left':'textures');await new Promise(r=>requestAnimationFrame(r))}BB.warmTex=false} /* background pipeline builds and deferred texture uploads started by the warm-up views */
   BB.warm=false;window.GPULOG&&GPULOG.log('warmDone',Math.round(performance.now()-t0),BB.nb)};
  MODS.push({id:'webgpu',
   start(){scrub()},
