@@ -16,7 +16,7 @@
    /* shims for r149-era APIs the game code uses (removed in newer three) */
    T.sRGBEncoding=3001;T.LinearEncoding=3000;if(!T.ShaderChunk)T.ShaderChunk={};if(!T.UniformsUtils)T.UniformsUtils={merge:a=>Object.assign({},...a),clone:u=>Object.assign({},u)};
    if(!('encoding' in T.Texture.prototype))Object.defineProperty(T.Texture.prototype,'encoding',{get(){return this.colorSpace===T.SRGBColorSpace?3001:3000},set(v){this.colorSpace=v===3001?T.SRGBColorSpace:T.NoColorSpace},configurable:true});
-   if(M.InstanceNode){const su=M.InstanceNode.prototype.setup;M.InstanceNode.prototype.setup=function(b){if(this.instanceMatrix&&this.instanceMatrix.count>1000)this.count=Math.max(this.count,this.instanceMatrix.count);return su.call(this,b)}} /* r175 picks a 64 KB uniform buffer from the count at first draw; the game's instanced meshes start at 0 and grow to 60,000, so decide by capacity */
+   if(M.InstanceNode){const su=M.InstanceNode.prototype.setup;M.InstanceNode.prototype.setup=function(b){if(this.instanceMatrix)this.count=Math.max(this.count,this.instanceMatrix.count,1001);return su.call(this,b)}} /* r175 stores up to 1000 instances in a uniform buffer whose unique name and length are written into the shader, so no two groups of trees, poles or signs could share one: every new street compiled dozens of identical shaders. Above 1000 it uses vertex attributes, whose shader is the same for all groups: always take that path */
    {const sg=new T.Sprite().geometry;sg.dispose=function(){}} /* every Sprite shares one geometry; the game's cleanup disposes it, which on WebGPU destroys the buffer all other sprites still use */
    window.__GPU={WebGPURenderer:M.WebGPURenderer,rev:M.REVISION,InstanceNode:M.InstanceNode};
    /* 2D canvases on the CPU in WebGPU mode: the game draws its textures (facades, signs, screens) on 2D canvases, and a GPU-backed
@@ -528,26 +528,38 @@ let gsT=0,gsP=0,gsM=0;function gpuStall(){const W=GPUSTAT,t=performance.now(),ga
 function gpuWatch(){const dev=renderer.backend&&renderer.backend.device;if(!dev)return;const W=window.GPUSTAT={pipes:0,pipeMs:0,maxPipe:0,shaders:0,shMs:0,errs:[],lost:null,stalls:[]};
  const wrap=(name,label,cnt,ms)=>{const f=dev[name];if(typeof f!=='function')return;dev[name]=function(d){HB_.mark(label+' #'+(W[cnt]+1)+(d&&d.label?' '+d.label:''));const t=performance.now();try{return f.call(dev,d)}finally{const m=performance.now()-t;W[cnt]++;W[ms]+=m;if(m>W.maxPipe&&cnt==='pipes')W.maxPipe=m;HB_.unmark()}}};
  wrap('createRenderPipeline','creating GPU render pipeline','pipes','pipeMs');wrap('createRenderPipelineAsync','starting GPU render pipeline','pipes','pipeMs');
- /* Background pipeline builds: three only uses createRenderPipelineAsync inside compileAsync(); everywhere else Safari builds each new
-   pipeline synchronously, and a burst of them (a crash, a new street) blocked the page for seconds. Now every pipeline is built in the
-   background and an object whose pipeline is not ready yet is skipped for those few frames. localStorage gpuAsync='0' turns this off. */
  /* canvas uploads without a GPU sync: copyExternalImageToTexture from a canvas waits until the GPU has finished all queued work
     (a profile showed a 4×64 canvas taking 55 s while pipelines were still building, which looks like a freeze). Reading the canvas
     on the CPU and handing the bytes to writeTexture queues the copy instead. Images and bitmaps keep the original path. */
  {const TU=renderer.backend.textureUtils,cp=TU&&TU._copyImageToTexture;W.cpuCopies=0;if(typeof cp==='function'&&!(()=>{try{return localStorage.getItem('gpuCanvasCopy')==='1'}catch(e){return false}})())TU._copyImageToTexture=function(image,tex,desc,z,flipY){
   const fmt=desc&&desc.format;if((fmt==='rgba8unorm'||fmt==='rgba8unorm-srgb')&&(image instanceof HTMLCanvasElement||(typeof OffscreenCanvas!=='undefined'&&image instanceof OffscreenCanvas))){let x=null;try{x=image.getContext('2d')}catch(e){}
-   if(x&&image.width>0&&image.height>0){const w=image.width,h=image.height;let d=x.getImageData(0,0,w,h).data;if(flipY){const row=w*4,f=new Uint8ClampedArray(d.length);for(let y=0;y<h;y++)f.set(d.subarray(y*row,(y+1)*row),(h-1-y)*row);d=f}
+   if(x&&image.width>0&&image.height>0){const w=image.width,h=image.height;let d=null;try{d=x.getImageData(0,0,w,h).data}catch(e){return} /* a canvas with a cross-origin picture on it cannot be read (nor copied): leave the texture blank instead of failing the frame */if(flipY){const row=w*4,f=new Uint8ClampedArray(d.length);for(let y=0;y<h;y++)f.set(d.subarray(y*row,(y+1)*row),(h-1-y)*row);d=f}
     dev.queue.writeTexture({texture:tex,mipLevel:0,origin:{x:0,y:0,z:z||0}},d,{offset:0,bytesPerRow:w*4,rowsPerImage:h},{width:w,height:h,depthOrArrayLayers:1});W.cpuCopies++;return}}
   return cp.apply(this,arguments)}}
- W.pend=0;{const ca=dev.createRenderPipelineAsync;if(typeof ca==='function')dev.createRenderPipelineAsync=function(d){W.pend++;const pr=ca.call(this,d);pr.then(()=>W.pend--,e=>{W.pend--;if(W.errs.length<8)W.errs.push('pipeline: '+String(e&&e.message).slice(0,200))});return pr}}
- W.skipped=0;let on=true;try{on=localStorage.getItem('gpuAsync')!=='0'}catch(e){}const B=renderer.backend,pu=B&&B.pipelineUtils;
- if(on&&pu&&typeof pu.createRenderPipeline==='function'&&typeof B.draw==='function'){const cr=pu.createRenderPipeline;pu.createRenderPipeline=function(ro,pr){return cr.call(this,ro,pr||[])};
-  const dr=B.draw;B.draw=function(ro,info){const pd=ro.pipeline&&this.get(ro.pipeline);if(!pd||!pd.pipeline){W.skipped++;return}return dr.call(this,ro,info)};W.async=true}
-wrap('createComputePipeline','creating GPU compute pipeline','pipes','pipeMs');wrap('createShaderModule','compiling GPU shader','shaders','shMs');
- dev.addEventListener('uncapturederror',e=>{const m=String(e.error&&e.error.message||e.error).slice(0,240);if(W.errs.length<8)W.errs.push(m);if(W.errs.length<=2)console.warn('WebGPU error',m)});
+ /* Background pipeline builds. Three only builds in the background inside compileAsync(); everywhere else each new pipeline was built on the
+    spot, and a burst of them (a crash, a new street) blocked the page for seconds. Now all are built in the background, at most W.max at a
+    time, so that frames are not queued behind a long row of builds.
+    An object whose pipeline is not ready is left out for those frames (BE.draw in the WebGPU module). localStorage gpuAsync='0' turns this off. */
+ W.pend=0;W.fly=0;W.max=4;{const ca=dev.createRenderPipelineAsync,Q=[];if(typeof ca==='function'){const pump=()=>{while(W.fly<W.max&&Q.length){const q=Q.shift();W.fly++;const fin=()=>{W.fly--;W.pend--;pump()};let pr;try{pr=ca.call(dev,q.d)}catch(e){pr=Promise.reject(e)}pr.then(r=>{q.ok(r);fin()},e=>{if(W.errs.length<8)W.errs.push('pipeline: '+String(e&&e.message).slice(0,200));fin()})}};
+  dev.createRenderPipelineAsync=function(d){W.pend++;return new Promise(ok=>{Q.push({d,ok});pump()})}}}
+ /* three r175 bug: freeing an interleaved attribute (the matrices of every instanced group) destroyed its GPU buffer but kept the record of it,
+    so once such a group's geometry was disposed every later frame that drew it used a dead buffer and was rejected: the picture froze for good.
+    Forget the record as well; the buffer is then made again when needed. (Four attributes share one buffer: only the first frees it.) */
+ {const au=renderer.backend.attributeUtils,be=renderer.backend;if(au&&au._getBufferAttribute)au.destroyAttribute=function(a){const o=this._getBufferAttribute(a),d=be.get(o);if(d.buffer)d.buffer.destroy();be.delete(o);if(o!==a)be.delete(a)}}
+ let on=true;try{on=localStorage.getItem('gpuAsync')!=='0'}catch(e){}const pu=renderer.backend.pipelineUtils;
+ if(on&&pu&&typeof pu.createRenderPipeline==='function'){const cr=pu.createRenderPipeline;pu.createRenderPipeline=function(ro,pr){return cr.call(this,ro,pr||[])};W.async=true}
+ wrap('createComputePipeline','creating GPU compute pipeline','pipes','pipeMs');wrap('createShaderModule','compiling GPU shader','shaders','shMs');
+ dev.addEventListener('uncapturederror',e=>{const m=String(e.error&&e.error.message||e.error).slice(0,240);if(W.errs.length<8)W.errs.push(m);if(W.errs.length<=2)console.warn('WebGPU error',m);
+  /* frames rejected again and again: repair the scene's GPU copies, at most three times; after that say so and offer a reload */
+  const f=window.__FRN|0,t=performance.now();if(f!==W.ef){if(t-(W.et||0)>1500)W.en=0;W.ef=f;W.et=t;if((W.en=(W.en||0)+1)>=12&&t-(W.ht||-1e9)>6000){W.en=0;W.ht=t;const h=window.GPUBUILD&&GPUBUILD.heals||0;
+   if(h<3&&window.GPUBUILD&&GPUBUILD.heal){try{BLACKBOX.log('gpu-heal',{msg:m.slice(0,160)})}catch(x){}setTimeout(()=>GPUBUILD.heal(),0)}else gpuLost('The graphics keep failing ('+m.slice(0,120)+')')}}});
  dev.lost.then(info=>{W.lost=(info.reason||'unknown')+': '+(info.message||'');HB_.phase('WebGPU device lost ('+W.lost.slice(0,80)+')');if(info.reason==='destroyed')return;
-  const d=document.createElement('div');d.style.cssText='position:fixed;inset:0;display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;background:rgba(0,0,0,.78);color:#fff;font:16px system-ui;z-index:99999;text-align:center;padding:20px';
-  d.innerHTML='<div>The browser reset the graphics device.</div><div style="font-size:12px;opacity:.7"></div><button style="font:15px system-ui;padding:8px 18px;border-radius:8px">Reload</button>';d.children[1].textContent=W.lost;d.querySelector('button').onclick=()=>location.reload();document.body.appendChild(d)})}
+  gpuLost(W.lost)})}
+/* the graphics device is gone: restart by itself the first time (the trip is offered again as ⏯ Resume), ask after that */
+function gpuLost(why){if(document.getElementById('gpuLost'))return;let n=0;try{n=+sessionStorage.getItem('gpuLost')||0;sessionStorage.setItem('gpuLost',n+1);if(window.saveTripNow)saveTripNow()}catch(e){}
+ const d=document.createElement('div');d.id='gpuLost';d.style.cssText='position:fixed;inset:0;display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;background:rgba(0,0,0,.78);color:#fff;font:16px system-ui;z-index:99999;text-align:center;padding:20px';
+ const t=document.createElement('div');t.textContent=n?'The browser reset the graphics again.':'The browser reset the graphics. Restarting…';const w=document.createElement('div');w.style.cssText='font-size:12px;opacity:.7';w.textContent=why;d.append(t,w);
+ const b=(x,f)=>{const q=document.createElement('button');q.textContent=x;q.style.cssText='font:15px system-ui;padding:8px 18px;border-radius:8px';q.onclick=f;d.append(q)};if(n){b('Reload',()=>location.reload());b('Use WebGL instead',()=>{location.href=location.pathname+'?renderer=webgl'})}else setTimeout(()=>location.reload(),2500);document.body.appendChild(d)}
 
 // quality tier from device capability; dynamic resolution keeps frame rate ≥ ~50 fps
 const HIGH=(navigator.deviceMemory||8)>=8&&(navigator.hardwareConcurrency||8)>=8&&renderer.capabilities.maxTextureSize>=8192;
@@ -2617,7 +2629,10 @@ function satRebase(){for(const t of SAT.tiles.values()){const [w,n]=t.ll;t.m.pos
 function fmtDist(m){const mi=m/1609.34;return mi<0.19?Math.round(m*3.281/50)*50+' ft':mi<10?mi.toFixed(1)+' mi':Math.round(mi)+' mi'}
 function routeLL(s){const R=game.route,c=R.cum;s=clamp(s,0,R.total);let lo=R.hint||0;if(c[lo]>s)lo=0;while(lo<c.length-2&&c[lo+1]<s)lo++;R.hint=lo;const t=(s-c[lo])/((c[lo+1]-c[lo])||1),a=R.pts[lo],b=R.pts[lo+1];return [a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,lo]}
 function routeLLnh(s){const R=game.route,c=R.cum;s=clamp(s,0,R.total);let lo=0,hi=c.length-1;while(hi-lo>1){const m=(lo+hi)>>1;if(c[m]<=s)lo=m;else hi=m}const t=(s-c[lo])/((c[lo+1]-c[lo])||1),a=R.pts[lo],b=R.pts[Math.min(lo+1,R.pts.length-1)];return [a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,lo]}
-function routeXZ(s,off){const p=routeLLnh(s),q=routeLLnh(s+3),x=toX(p[0]),z=toZ(p[1]),dx=toX(q[0])-x,dz=toZ(q[1])-z,l=Math.hypot(dx,dz)||1;return[x-dz/l*off,z+dx/l*off,dx/l,dz/l,p[2]]}
+/* called a few thousand times a frame by the planners: one binary search, no intermediate arrays (same result as two routeLLnh calls) */
+function routeXZ(s,off){const R=game.route,c=R.cum,P=R.pts,n=c.length-1;const s1=clamp(s,0,R.total),s2=clamp(s+3,0,R.total);let lo=0,hi=n;while(hi-lo>1){const m=(lo+hi)>>1;if(c[m]<=s1)lo=m;else hi=m}
+ let a=P[lo],b=P[Math.min(lo+1,P.length-1)],t=(s1-c[lo])/((c[lo+1]-c[lo])||1);const x=toX(a[0]+(b[0]-a[0])*t),z=toZ(a[1]+(b[1]-a[1])*t);let l2=lo;while(l2<n-1&&c[l2+1]<=s2)l2++;if(l2!==lo){a=P[l2];b=P[Math.min(l2+1,P.length-1)]}t=(s2-c[l2])/((c[l2+1]-c[l2])||1);
+ const dx=toX(a[0]+(b[0]-a[0])*t)-x,dz=toZ(a[1]+(b[1]-a[1])*t)-z,l=Math.sqrt(dx*dx+dz*dz)||1;return[x-dz/l*off,z+dx/l*off,dx/l,dz/l,lo]}
 
 // ============================================================ GAME STATE
 let game=null;
@@ -3625,22 +3640,39 @@ function spawnPed(){const ps=[];for(const T of TILES.values())ps.push(...T.peds)
 /* ---- module bus: feature modules (autodrive/mods/*.js, inlined by build.py) register hooks here; every call is isolated */
 const HB={buffer:1.5,latency:0.3,brakeUse:0.85,pathWin:1.2,hardZone:1.2,horizonM:40,grip:8.5,latCost:1.4,moveCost:0.8,tightGap:1.2,pedGrow:0.7,crabTau:0.22,oncomingT:6}; /* Predictacar driving parameters – tuned at runtime by its learning module */
 const MODS=[];const MODERR={};function modCall(h,a,b){for(const m of MODS){const f=m[h];if(!f||m.off)continue;try{f(a,b)}catch(e){modFail(m.id+'.'+h,e)}}}
-function modFail(where,e){const k=where+':'+String(e&&e.message);if(MODERR[k])return;MODERR[k]=1;console.error('[Autodrive] '+where+' failed:',e);try{const t=document.getElementById('errToast')||(()=>{const d=document.createElement('div');d.id='errToast';d.style.cssText='position:fixed;left:50%;bottom:120px;transform:translateX(-50%);z-index:9999;background:#3a1418;color:#ffd7d7;border:1px solid #a3343c;border-radius:10px;padding:8px 14px;font:13px system-ui;max-width:80vw;cursor:pointer;box-shadow:0 6px 20px #0008';d.onclick=()=>d.remove();document.body.appendChild(d);return d})();t.textContent='⚠️ Something went wrong in '+where.split('.')[0]+' — that part is switched off, the ride keeps going. (tap to dismiss)';clearTimeout(t._h);t._h=setTimeout(()=>t.remove(),9000)}catch(_){}}
-/* cosmetic per-frame systems: a failure disables just that system instead of freezing the loop */
-for(const n of ['renderPerception','drawScreen','updateGrass','updateSmoke','wdogUpdate','animateBobble','drawMini','damageSmoke','aifmTick','protestSoundUpdate','manageSat','updateHUD','drawBEV','riderView','slobber','updateWeather','updateLeash','animDog','techTick','updateHyperDrone','hyperOverlay','satIcon','updateEnergyHUD','sirenUpdate','flashBar','updateClock']){const f=window[n];if(typeof f!=='function')continue;let dead=false;window[n]=function(){if(dead)return;try{return f.apply(this,arguments)}catch(e){dead=true;modFail(n,e)}}}
+function modFail(where,e){const k=where+':'+String(e&&e.message);if(MODERR[k])return;MODERR[k]=1;console.error('[Autodrive] '+where+' failed:',e);try{const t=document.getElementById('errToast')||(()=>{const d=document.createElement('div');d.id='errToast';d.style.cssText='position:fixed;left:50%;bottom:120px;transform:translateX(-50%);z-index:9999;background:#3a1418;color:#ffd7d7;border:1px solid #a3343c;border-radius:10px;padding:8px 14px;font:13px system-ui;max-width:80vw;cursor:pointer;box-shadow:0 6px 20px #0008';d.onclick=()=>d.remove();document.body.appendChild(d);return d})();t.textContent='⚠️ Something went wrong in '+where.split('.')[0]+' — that part was skipped, the ride keeps going. (tap to dismiss)';clearTimeout(t._h);t._h=setTimeout(()=>t.remove(),9000)}catch(_){}}
+/* Every per-frame system runs behind a guard: a failure skips that call and the frame goes on (camera, picture and HUD included). After 20 failures
+   in a row the system rests for 5 s and is then tried again, so one bad moment no longer switches the HUD or the weather off for the whole ride.
+   Installed once the page has loaded, outside every wrapper the feature modules put around these functions. */
+function guarded(n,f){let bad=0,until=0;const g=function(){if(until){if(performance.now()<until)return;until=0}try{const r=f.apply(this,arguments);bad=0;return r}catch(e){modFail(n,e);if(n==='renderPerception')drawReset();if(++bad>=20){bad=0;until=performance.now()+5000}}};g.__guard=1;return g}
+/* a draw that failed half-way can leave the renderer pointed at a small panel: aim it at the whole screen again */
+function drawReset(){try{renderer.setRenderTarget(null);renderer.setScissorTest(false);renderer.autoClear=true;const z=renderer.getSize(new THREE.Vector2());renderer.setViewport(0,0,z.x,z.y)}catch(e){}}
+function installGuards(){for(const n of ['renderPerception','drawScreen','updateGrass','updateSmoke','wdogUpdate','animateBobble','drawMini','damageSmoke','aifmTick','protestSoundUpdate','manageSat','updateHUD','drawBEV','riderView','slobber','updateWeather','updateLeash','animDog','techTick','updateHyperDrone','hyperOverlay','satIcon','updateEnergyHUD','sirenUpdate','flashBar','updateClock',
+  'updateCollisions','updateChase','updateExpress','updateChaos','updateProtest','updateTow','updateUturn','stuckWatch','impasseWatch','hyperPredict','syncMusicPause','manageTerrain','manageTiles','manageFF','manageTraffic','mkDiscover','roadClearCheck','updateCamera','adaptQuality','weatherLighting','showroom']){const f=window[n];if(typeof f==='function'&&!f.__guard)window[n]=guarded(n,f)}
+ if(audio&&audio.update&&!audio.update.__guard)audio.update=guarded('sound',audio.update)}
+if(document.readyState==='complete')setTimeout(installGuards,0);else addEventListener('load',()=>setTimeout(installGuards,0),{once:true});
 let lastT=performance.now(),uiT=0,scrT=0,tileT=0,spawnT=0;
 /* frame-rate cap: WebGPU defaults to 30 fps (it allocates more per frame than WebGL and ran at ~50 fps, which kept the heap
    near 1 GB); WebGL defaults to uncapped. localStorage fpsCap = '30' | '60' | '0' (off) overrides. */
 const FPSCAP={last:0,hz:(()=>{let v=null;try{v=localStorage.getItem('fpsCap')}catch(e){}if(v!==null&&v!=='')return +v||0;return window.__GPU?120:0})()};
-function step(){
- requestAnimationFrame(step);window.__FRN=(window.__FRN|0)+1;HB_.beat(window.__FRN);if(window.GPUSTAT)gpuStall();if(window.__WARMING)return;if(window.cvRect){const el=document.getElementById('cvCam'),w=document.getElementById('cvWrap');window.__cvHid=!!w&&(w.style.display==='none'||getComputedStyle(w).visibility==='hidden');if(el)cvRect(el)} /* panel visibility and size read once, before this frame changes the page */if(FPSCAP.hz){const t=performance.now();if(t-FPSCAP.last<1000/FPSCAP.hz-3){if(FPSCAP.idle)try{FPSCAP.idle()}catch(e){}return}FPSCAP.last=t}modCall('frame');try{riderView()}catch(e){}
+/* The frame. frameBody() simulates and draws; if anything in it throws, the picture is still drawn, the camera and the car are checked for
+   broken (NaN) positions, and the next frame starts clean – before, one error before the draw call froze picture and HUD for good. */
+let lastGood=null;
+function egoHeal(){const G=game,e=G&&G.route&&G.ego;if(!e||!e.mesh)return;
+ if(isFinite(e.s+e.v+(e.off===undefined?0:e.off)+e.mesh.position.x+e.mesh.position.y+e.mesh.position.z)&&(!e.loose||isFinite(e.loose.x+e.loose.z+e.loose.h+e.loose.vx+e.loose.vz+e.loose.w))){if(!e.loose){lastGood=lastGood||{};lastGood.r=G.route;lastGood.s=e.s}return}
+ const back=lastGood&&lastGood.r===G.route?lastGood.s:0;e.s=isFinite(e.s)?clamp(e.s,0,G.route.total):back;e.v=0;e.acc=0;e.off=undefined;e.pitch=e.roll=e.steer=e.grade=0;G.crab=0;G.laneYaw=0;delete e.loose;const q=routeXZ(e.s,1.85);e.x=q[0];e.z=q[1];e.head=Math.atan2(-q[3],q[2]);e.mesh.position.set(q[0],routeY(e.s,1.85),q[1]);e.mesh.rotation.set(0,e.head,0);modFail('car position',new Error('not a number, put back on the route'))}
+function camHeal(){const c=camera,q=c.quaternion;if(isFinite(c.position.x+c.position.y+c.position.z+q.x+q.y+q.z+q.w))return;const m=game&&game.ego&&game.ego.mesh;c.up.set(0,1,0);c.position.set(m?m.position.x-9:0,m?m.position.y+4:3,m?m.position.z:8);c.quaternion.set(0,0,0,1);if(m)c.lookAt(m.position)}
+function step(){requestAnimationFrame(step);
+ try{egoHeal();frameBody()}catch(e){modFail('frame',e);drawReset();try{camHeal();modCall('preRender');renderer.render(scene,camera);modCall('postRender')}catch(e2){modFail('picture',e2)}}}
+function frameBody(){
+ window.__FRN=(window.__FRN|0)+1;HB_.beat(window.__FRN);if(window.GPUSTAT)gpuStall();if(window.__WARMING)return;if(window.cvRect){const el=document.getElementById('cvCam'),w=document.getElementById('cvWrap');window.__cvHid=!!w&&(w.style.display==='none'||getComputedStyle(w).visibility==='hidden');if(el)cvRect(el)} /* panel visibility and size read once, before this frame changes the page */if(FPSCAP.hz){const t=performance.now();if(t-FPSCAP.last<1000/FPSCAP.hz-3){if(FPSCAP.idle)try{FPSCAP.idle()}catch(e){}return}FPSCAP.last=t}modCall('frame');try{riderView()}catch(e){}
  const now=performance.now();const rawDt=Math.min(0.5,(now-lastT)/1000);let rdt=Math.min(0.1,rawDt);lastT=now;
  if(!game||!game.route){if(!game)showroom(rdt);renderer.render(scene,camera);return}
  const G=game,e=G.ego,spec=G.spec;
  if(!G.paused&&!G.arrived){
   const ff=G.charging||(G.tow&&G.tow.phase==='waiting');G.ffActive=ff&&G.scale<60;const urgent=G.soc<=0.3||((G.soc-RESERVE)*capJ(ES())/(jPerM(ES(),20)*consRatio())<80000);const busy=((G.guarding||G.replanning)&&urgent)||(G.tow&&G.tow.phase==='calling');G.slowed=busy&&G.scale>3;
   let sdt=rawDt*(busy?Math.min(G.scale,G.soc<0.2?1:3):ff?Math.max(G.scale,60):G.scale);const n=Math.min(2500,Math.ceil(sdt/0.05));const dt=sdt/n;
-  for(let k=0;k<n;k++){G.simTime+=dt;modCall('sim',dt);
+  for(let k=0;k<n;k++){if((k&7)===7&&performance.now()-now>80)break; /* fast-forward on a slow computer: drop the rest of this frame's steps instead of locking up */G.simTime+=dt;modCall('sim',dt);
    // lead vehicle on route
    const latOf=a=>(a.off??1.85)+(a.offAdd||0),egoLat=e.off??laneOffsetAt(routeLLnh(e.s)[2]);let lead0=null;for(const a of G.agents)if(a.kind==='route'&&a.s>e.s&&Math.abs(latOf(a)-egoLat)<2.7&&(!lead0||a.s<lead0.s))lead0=a; /* lane-aware: only cars in (or straddling) our lane are leads; the nearest one (one pass, no array + sort per substep) */
    // ambient cars crossing directly in front of ego act as obstacles
@@ -3755,7 +3787,7 @@ function step(){
  scrT-=rdt;if(scrT<=0){scrT=GPU_MODE?0.25:0.12; /* WebGPU: each screen upload is a full re-upload plus GPU passes */G.clockStr=localTime(dt2);for(const S of SCREENS)drawScreen(S)}
  uiT-=rdt;if(uiT<=0){uiT=0.15;updateHUD()}
  audio.update(e,G);
- modCall('preRender'); renderer.render(scene,camera);modCall('postRender');
+ modCall('preRender');camHeal();renderer.render(scene,camera);modCall('postRender');
  if(!G.miniT||now-G.miniT>50){G.miniT=now;drawMini()}
  updateWeather(rdt);
  if(G.protest)updateProtest(Math.min(0.5,rawDt)*(G.paused?0:G.scale),rdt);
@@ -4076,8 +4108,8 @@ function renderPerception(){const G=game;if(!G||!G.route)return;const area=$('cv
  // camera at the sensor head, looking down the lane
  cvCam.position.set(e.x+fx*(G.spec.L*0.25),S.h+(G.spec.H-1.4)*0.6+e.mesh.position.y,e.z+fz*(G.spec.L*0.25));cvCam.lookAt(cvCam.position.x+fx*30,routeY(e.s+30,e.off)+1.0,cvCam.position.z+fz*30);cvCam.aspect=r.width/r.height;cvCam.updateProjectionMatrix();
  const vis=G.ego.mesh.visible;G.ego.mesh.visible=false;const y=innerHeight-r.bottom;
- renderer.setScissorTest(true);renderer.setViewport(r.left,y,r.width,r.height);renderer.setScissor(r.left,y,r.width,r.height);renderer.render(scene,cvCam);
- renderer.setScissorTest(false);renderer.setViewport(0,0,innerWidth,innerHeight);G.ego.mesh.visible=vis;
+ renderer.setScissorTest(true);renderer.setViewport(r.left,y,r.width,r.height);renderer.setScissor(r.left,y,r.width,r.height);
+ try{renderer.render(scene,cvCam)}finally{renderer.setScissorTest(false);renderer.setViewport(0,0,innerWidth,innerHeight);G.ego.mesh.visible=vis} /* a failed panel draw must not leave the car hidden or the main view clipped */
  if(G.cvT&&performance.now()-G.cvT<80)return;G.cvT=performance.now();
  // overlay: planned path + boxes
  const ov=$('cvOv'),dpr=devicePixelRatio,W=Math.round(r.width*dpr),H=Math.round(r.height*dpr);if(ov.width!==W)ov.width=W;if(ov.height!==H)ov.height=H;const x=ov.getContext('2d');x.setTransform(1,0,0,1,0,0);x.clearRect(0,0,W,H); /* resize only on change (every resize reallocated the canvas) */
@@ -4095,7 +4127,7 @@ function renderPerception(){const G=game;if(!G||!G.route)return;const area=$('cv
  {const G=game,e=G.ego,mph=Math.round(e.v*MPH),acc=e.acc||0,verb=G.charging?'':acc>0.3?'accelerating':acc<-0.8?'braking':acc<-0.2?'easing off':'holding speed';const sig=G.sig<0?' · signalling left':G.sig>0?' · signalling right':'';
   $('cvExp').style.display=EXPRESS.on?'block':'none';$('cvExp').textContent=window.CANNON&&CANNON.on?(window.DRIFT_ON?'DRIFT':'CANNONBALL'):'EXPRESS MODE';$('cvAct').textContent=`▶ ${G.status||'Cruising'}${verb&&mph>0?' · '+verb:''} · ${mph} mph${sig}`}
  game.seen={...counts};$('cvStats').textContent=`${counts.car} veh · ${counts.ped} ped${counts.animal?` · ${counts.animal} animal`:''} · ${counts.light} lights · ${counts.stop} stop`;if(!(game.spec&&game.spec.rideshare))$('cvTitle').textContent='PERCEPTION'; /* rideshare/taxi panels say DRIVER'S VIEW */
- drawBEV(dets,S)}
+ const bt=performance.now();if(bt-(G._bevT||0)>=80||bt<G._bevT){G._bevT=bt;drawBEV(dets,S)}} /* radar chart: 12 redraws a second are enough */
 /* HYPER perception: overwhelming data — per-object IDs, velocity vectors, 4 s predicted trajectories with TTC, threat lock,
    lidar point spray, fusion/compute telemetry columns, occupancy mini-grid and a scrolling data stream */
 function hyperOverlay(x,W,H,dpr,proj,dets){const G=game,e=G.ego,t=performance.now()/1000,f=`${7*dpr}px ui-monospace,Menlo,monospace`;x.font=f;x.textBaseline='top';
@@ -4215,7 +4247,7 @@ const audio={ctx:null,muted:false,
  lastBlink:false,
  update(e,G){if(!this.ctx)return;const t=this.ctx.currentTime,v=e.v,inside=G.cam==='in',damp=inside?0.55:1;
   if(G.paused){this.master.gain.setTargetAtTime(0,t,0.1);return}this.master.gain.setTargetAtTime(this.muted?0:0.9,t,0.1);
-  this.road.gain.setTargetAtTime(Math.min(0.25,v*0.008)*damp,t,0.1);this.roadF.frequency.setTargetAtTime(250+v*25,t,0.1);
+  this.road.gain.setTargetAtTime(Math.min(0.25,v*0.008)*damp*(WX.wet?1.25:1),t,0.1) /* wet tyres hiss louder (was multiplied onto the live value every frame, which could run away to infinity) */;this.roadF.frequency.setTargetAtTime(250+v*25,t,0.1);
   this.wind.gain.setTargetAtTime(Math.min(0.3,v*v*0.00018)*damp,t,0.1);
   if(this.rainG){this.rainG.gain.setTargetAtTime((WX.rain*0.22+WX.snow*0.02)*(inside?0.7:1),t,0.3);const wv=WX.wind+WX.gust;this.howl.gain.setTargetAtTime(Math.min(0.35,wv/72*0.35),t,0.2);this.howlF.frequency.setTargetAtTime(250+wv*6,t,0.3)}
   const a=e.acc||0;
@@ -5257,9 +5289,10 @@ function hyperPredict(dt){const G=game;if(!G||!G.ego||!smartOn()||dt<=0)return;c
  if(window.ACT)for(const o of ACT.list)if(o.mesh&&o.kind!=='construction')track(o,o.mesh.position.x,o.mesh.position.z,o.mesh.rotation.y,/cyclist|moto/.test(o.kind)?'moto':'ped'); /* road actors: cyclists, jaywalkers, children, cones, lane-splitting motorcycles */
  for(const B of CHASE.blocks)for(const m of B.cars){const r=m.userData.rb||(m.userData.rb={mesh:m});track(r,m.position.x,m.position.z,m.rotation.y,'car')}
  HDRONE.seen=dOnly;let worst=null;const st=clamp(0.2*(1+e.v/150),0.2,0.45),T=st*20+1e-6; /* same step as hyperPlan */
- for(const b of objs){const path=[];let px=b.x,pz=b.z,vx=b.vx,vz=b.vz;const sp0=Math.hypot(vx,vz);let hx=sp0>0.3?vx/sp0:Math.cos(b.h),hz=sp0>0.3?vz/sp0:-Math.sin(b.h),sp=sp0;
-  for(let t=st;t<=T;t+=st){const c=Math.cos(b.w*st),sn=Math.sin(b.w*st),nhx=hx*c-hz*sn,nhz=hx*sn+hz*c;hx=nhx;hz=nhz;sp=Math.max(0,sp+(b.acc||0)*Math.exp(-t/2.5)*st); /* speed follows its measured acceleration (fading over ~2.5 s), never reverses */vx=hx*sp;vz=hz*sp;px+=vx*st;pz+=vz*st;path.push([px,pz,t]);
-   const ep=routeXZ(Math.min(G.route.total,e.s+e.v*t),e.off||1.85),gap=Math.hypot(px-ep[0],pz-ep[1]),need=b.kind==='ped'?1.8:2.4;if(gap<need&&(!worst||t<worst.t)){const fx=ep[2],fz=ep[3],lat=-(px-ep[0])*fz+(pz-ep[1])*fx;worst={b,t,lat,gap}}}
+ const EP=[];for(let t=st;t<=T;t+=st)EP.push(routeXZ(Math.min(G.route.total,e.s+e.v*t),e.off||1.85)); /* own car at each step: the same for every object */
+ for(const b of objs){const path=[],cw=Math.cos(b.w*st),sw=Math.sin(b.w*st);let ei=0,px=b.x,pz=b.z,vx=b.vx,vz=b.vz;const sp0=Math.hypot(vx,vz);let hx=sp0>0.3?vx/sp0:Math.cos(b.h),hz=sp0>0.3?vz/sp0:-Math.sin(b.h),sp=sp0;
+  for(let t=st;t<=T;t+=st){const nhx=hx*cw-hz*sw,nhz=hx*sw+hz*cw;hx=nhx;hz=nhz;sp=Math.max(0,sp+(b.acc||0)*Math.exp(-t/2.5)*st); /* speed follows its measured acceleration (fading over ~2.5 s), never reverses */vx=hx*sp;vz=hz*sp;px+=vx*st;pz+=vz*st;path.push([px,pz,t]);
+   const ep=EP[ei++],gx=px-ep[0],gz=pz-ep[1],gap=Math.sqrt(gx*gx+gz*gz),need=b.kind==='ped'?1.8:2.4;if(gap<need&&(!worst||t<worst.t)){const fx=ep[2],fz=ep[3],lat=-(px-ep[0])*fz+(pz-ep[1])*fx;worst={b,t,lat,gap}}}
   b.path=path;b.ttc=null}
  if(worst)worst.b.ttc=worst.t;G.pred=objs;G.threat=worst&&worst.t<3.5?worst:null;
  G.shT=(G.shT||0)-dt;if(G.shT<=0){G.shT=0.2;senseHorizon()}G.hpT=(G.hpT||0)-dt;if(e.loose){G.hp=null}else if(G.hpT<=0){G.hpT=clamp(0.1*30/Math.max(30,e.v),0.025,0.1);G.hp=hyperPlan(objs)} /* plan more often the faster it goes */
@@ -5280,11 +5313,11 @@ function hyperPlan(objs){const G=game,e=G.ego,R=G.route,base=laneOffsetAt(routeL
   if(!oneway&&base+off<1.05&&!oncomingClear)continue; /* never cross the centre line into oncoming traffic */let s=e.s,v=v0,o=cur;
   const TR=trajs[acc];for(let i=1;i<=20;i++){const t=i*PDT,Q=TR[i];if(!Q)break;v=Q.v;o+=(off-o)*Math.min(1,PDT/((G.spec.hyper||G.spec.omni)?(v0<=44.7?HB.crabTau:HB.crabTau*v0/44.7):1.1)); /* hypercar: full-rate sideways crab up to 100 mph (44.7 m/s), gentler above */
    const p=[Q.x+Q.rx*o,Q.z+Q.rz*o,Q.dx,Q.dz],h=Q.h;if(i%3===0){const rq2=roadQAt(p[0],p[1]);if(rq2&&!rq2.inside(p[0],p[1],-1.15))cost+=i<=10?1e6:400} /* never leave the roadway in the next 2 s */ /* line leaves the carriageway */
-   const E=circ(p[0],p[1],h,'car',G.spec),grow=0.15+t*0.08+v*0.008+(fast?Math.min(1.5,Math.max(0,v-15)*0.004):0), /* people react ~1 s late to a very fast car */evx=Math.cos(h)*v,evz=-Math.sin(h)*v;
+   if(best&&cost>=best.cost)break; /* cost only ever grows: this line already lost */let E=null; /* own footprint, built only when something is within 9 m */const grow=0.15+t*0.08+v*0.008+(fast?Math.min(1.5,Math.max(0,v-15)*0.004):0), /* people react ~1 s late to a very fast car */evx=Math.cos(h)*v,evz=-Math.sin(h)*v;
    for(const b of near){const q=b.path[i-1];if(!q)continue;if(Math.abs(q[0]-p[0])>9||Math.abs(q[1]-p[1])>9)continue;const oc=b._oc||(b._oc=[]);let O=oc[i];if(!O){const bh=Math.atan2(-(b.vz||0),(b.vx||0.001));O=oc[i]=circ(q[0],q[1],Math.hypot(b.vx,b.vz)>0.5?bh:b.h,b.kind,b.o.spec||(b.kind==='cop'?COP_SPEC:null))} /* built once per plan, not per candidate */
-    let md=1e9;for(const a of E)for(const c of O)md=Math.min(md,Math.hypot(a[0]-c[0],a[1]-c[1])-a[2]-c[2]);if(b.kind==='ped')md-=Math.min(2.2,0.4+t*HB.pedGrow); /* a pedestrian can turn any way: plan around its whole reachable disc */if(b.kind!=='ped'&&t<=1.0&&md<0.3){cost+=1e5;risk=1;why=why||`No room past #${b.id}`}if(b.kind!=='ped'){const qx=q[0]-p[0],qz=q[1]-p[1],ch=Math.cos(h),sh=-Math.sin(h),fq=qx*ch+qz*sh,lq=-qx*sh+qz*ch,sp2=b.o.spec||{};if(fq>0&&Math.abs(lq)<(G.spec.W+(sp2.W||1.9))/2+0.25){const cap=Math.sqrt(2*7*Math.max(0,fq-(G.spec.L+(sp2.L||4.8))/2-1.5));if(v>cap)cost+=(v-cap)*3.5}} /* same rule as the safety envelope: a line still behind the car pays for the braking it will force */ /* never squeeze: hard minimum clearance in the next second */
+    if(!E)E=circ(p[0],p[1],h,'car',G.spec);let md=1e9;for(const a of E)for(const c of O){const ax=a[0]-c[0],az=a[1]-c[1],dd=Math.sqrt(ax*ax+az*az)-a[2]-c[2];if(dd<md)md=dd}if(b.kind==='ped')md-=Math.min(2.2,0.4+t*HB.pedGrow); /* a pedestrian can turn any way: plan around its whole reachable disc */if(b.kind!=='ped'&&t<=1.0&&md<0.3){cost+=1e5;risk=1;why=why||`No room past #${b.id}`}if(b.kind!=='ped'){const qx=q[0]-p[0],qz=q[1]-p[1],ch=Math.cos(h),sh=-Math.sin(h),fq=qx*ch+qz*sh,lq=-qx*sh+qz*ch,sp2=b.o.spec||{};if(fq>0&&Math.abs(lq)<(G.spec.W+(sp2.W||1.9))/2+0.25){const cap=Math.sqrt(2*7*Math.max(0,fq-(G.spec.L+(sp2.L||4.8))/2-1.5));if(v>cap)cost+=(v-cap)*3.5}} /* same rule as the safety envelope: a line still behind the car pays for the braking it will force */ /* never squeeze: hard minimum clearance in the next second */
     if(md<grow){/* unavoidable-harm ordering: pedestrians first, then heavier vehicles; scaled by predicted impact speed and how soon */
-     const dv=Math.hypot(evx-(b.vx||0),evz-(b.vz||0)),harm=b.kind==='ped'?60:1+b.m/1200;cost+=(300+dv*dv*4)*harm*(4.5-t);risk=1;why=why||`${b.kind==='ped'?'Pedestrian':b.kind==='cop'?'Police':b.m>3000?'Heavy vehicle':'Vehicle'} #${b.id} in ${t.toFixed(1)} s`}else if(md<grow+HB.tightGap){const dv=Math.hypot(evx-(b.vx||0),evz-(b.vz||0));cost+=(grow+HB.tightGap-md)*(b.kind==='ped'?2.5:1.5)*(v>2?1:0.3)*(1+dv/8);risk=risk||0.5;why=why||`Tight gap with #${b.id}`}}}
+     const dv=Math.hypot(evx-(b.vx||0),evz-(b.vz||0)),harm=b.kind==='ped'?60:1+b.m/1200;cost+=(300+dv*dv*4)*harm*Math.max(0.3,4.5-t); /* never negative: at speed the horizon reaches 9 s, and a crash predicted after 4.5 s used to make a line look better */risk=1;why=why||`${b.kind==='ped'?'Pedestrian':b.kind==='cop'?'Police':b.m>3000?'Heavy vehicle':'Vehicle'} #${b.id} in ${t.toFixed(1)} s`}else if(md<grow+HB.tightGap){const dv=Math.hypot(evx-(b.vx||0),evz-(b.vz||0));cost+=(grow+HB.tightGap-md)*(b.kind==='ped'?2.5:1.5)*(v>2?1:0.3)*(1+dv/8);risk=risk||0.5;why=why||`Tight gap with #${b.id}`}}}
   cost+=Math.max(0,vWant-v)*(fast?4.5:2.2)+(acc>0&&v0>=vWant?2:0);
   if(!best||cost<best.cost)best={off,acc,cost,risk,why}}
  return best}
@@ -6959,7 +6992,7 @@ nwr["man_made"~"^(tower|lighthouse)$"]["name"](${bb});
  /* ---------- slow-call logger: a few known heavy per-frame managers are timed (two clock reads each); any call over 100 ms goes to the black box so a stutter report names its culprit ---------- */
  for(const n of ['manageSat','manageTerrain','manageTiles','manageTraffic','renderPerception','drawMini','drawBEV','updateCollisions','hyperPlan','plan','updateHUD','updateCamera','btStep']){const f=window[n];if(typeof f!=='function'||f.__sc)continue;const g=function(){const t=performance.now();try{return f.apply(this,arguments)}finally{const d=performance.now()-t;if(d>100)bb('slow-call',{fn:n,ms:Math.round(d)})}};g.__sc=1;g.__at=f.__at;try{window[n]=g}catch(e){}}
  const _step=window.step;
- if(typeof _step==='function'&&!_step.__at){const st=function(){const h0=HP();const r=_step.apply(this,arguments);const d=HP()-h0;if(d>AT.peak)AT.peak=d;
+ if(typeof _step==='function'&&!_step.__at){let smp=0;const st=function(){if(!AT.on&&(++smp&7)){AT.frame++;return _step.apply(this,arguments)} /* the heap read costs ~0.3 ms in Chrome: sample every 8th frame until something is found */const h0=HP();const r=_step.apply(this,arguments);const d=HP()-h0;if(d>AT.peak)AT.peak=d;
    if(!AT.on&&d>120e6&&AT.frame>120){AT.on=true;AT.left=120;AT.rec={};bb('alloc-frame',{mb:Math.round(d/1e6),st:(game&&game.status||'').slice(0,50)})}
    else if(AT.on&&--AT.left<=0){AT.on=false;const top=Object.entries(AT.rec).sort((x,y)=>y[1].sum-x[1].sum).slice(0,10).map(([k,v])=>k+' n'+v.n+' max'+v.mb+'MB sum'+v.sum+'MB');bb('alloc-spike',{top,peak:Math.round(AT.peak/1e6)});flush();AT.peak=0;AT.frame=0}
    AT.frame++;return r};st.__at=1;window.step=st}
@@ -10752,7 +10785,7 @@ void main(){vec3 d=normalize(vd);float h=max(d.y,0.);vec3 c=mix(hor,top,pow(h,.4
  /* ---------- 76 spatial engines ---------- */
  function voice(){const c=C();const o=c.createOscillator(),o2=c.createOscillator(),g=c.createGain(),f=c.createBiquadFilter(),p=c.createPanner();p.panningModel='HRTF';p.distanceModel='inverse';p.refDistance=6;p.maxDistance=400;p.rolloffFactor=1.4;o.type='sawtooth';o2.type='triangle';f.type='lowpass';f.frequency.value=600;g.gain.value=0;o.connect(f);o2.connect(f);f.connect(g);g.connect(p);p.connect(M());o.start();o2.start();return {o,o2,g,f,p,a:null}}
  function listener(){const c=C(),L=c.listener,p=camera.position,d=new THREE.Vector3();camera.getWorldDirection(d);if(L.positionX){L.positionX.value=p.x;L.positionY.value=p.y;L.positionZ.value=p.z;L.forwardX.value=d.x;L.forwardY.value=d.y;L.forwardZ.value=d.z;L.upX.value=0;L.upY.value=1;L.upZ.value=0}else{L.setPosition(p.x,p.y,p.z);L.setOrientation(d.x,d.y,d.z,0,1,0)}}
- const setP=(p,x,y,z)=>{if(p.positionX){p.positionX.value=x;p.positionY.value=y;p.positionZ.value=z}else p.setPosition(x,y,z)};
+ const setP=(p,x,y,z)=>{if(!isFinite(x+y+z))return;if(p.positionX){p.positionX.value=x;p.positionY.value=y;p.positionZ.value=z}else p.setPosition(x,y,z)};
  const _ss=window.sirenStart;window.sirenStart=function(obj){_ss(obj);try{const S=obj.siren;if(!S)return;const c=C(),p=c.createPanner();p.panningModel='HRTF';p.refDistance=10;p.rolloffFactor=1.1;S.g.disconnect();S.g.connect(p);p.connect(M());S.pan=p}catch(e){}};
  /* ---------- 81 local radio ---------- */
  const GENRE=(lat,lon,city)=>/Nashville|Franklin|Austin|Round Rock|Dallas|Houston/.test(city)||(lon>-105&&lon<-85&&lat<37)?['country',[196,247,294,392],'Country']:/New Orleans|Metairie/.test(city)?['jazz',[220,277,330,415],'Jazz']:/Seattle|Portland|Bellevue/.test(city)?['indie',[220,262,330,392],'Indie Rock']:/Miami|Key Biscayne/.test(city)?['latin',[262,330,392,494],'Latin']:/Chicago|Oak Park/.test(city)?['blues',[196,233,262,311],'Blues']:/Los Angeles|Pasadena|Santa Monica|Phoenix|Scottsdale/.test(city)?['hiphop',[110,131,165,196],'Hip-Hop']:['classic',[247,294,370,440],'Classic Rock'];
@@ -10782,7 +10815,6 @@ void main(){vec3 d=normalize(vd);float h=max(d.y,0.);vec3 c=mix(hor,top,pow(h,.4
    /* 77 road surface: bridge joints, gravel */
    const onBridge=typeof NODEH!=='undefined'&&NODEH.has(G.route.nodes[routeLLnh(e.s)[2]])&&routeY(e.s,0)>groundY(e.x,e.z)+3;if(onBridge&&e.v>2){bridgeD+=e.v*dt;if(bridgeD>28){bridgeD=0;thump(Math.min(1,e.v/25));setTimeout(()=>thump(Math.min(1,e.v/25)*0.8),Math.max(40,(G.spec.wb||2.8)/Math.max(1,e.v)*1000))}}
    const dirt=window.MODES&&MODES.cur&&MODES.cur.id==='rally';if(!gravel){const s=c.createBufferSource();s.buffer=audio.noiseBuf;s.loop=true;const f=c.createBiquadFilter();f.type='bandpass';f.frequency.value=2600;f.Q.value=0.7;gravel=c.createGain();gravel.gain.value=0;s.connect(f);f.connect(gravel);gravel.connect(M());s.start()}gravel.gain.setTargetAtTime(dirt?clamp(e.v/25,0,1)*0.25*(0.7+Math.random()*0.6):0,c.currentTime,0.05);
-   if(audio.road&&WX.wet)audio.road.gain.value*=1.25;
    /* 79 navigation voice */
    const ns=G.nextStep;if(AU.navOn&&ns&&ns.type!=='depart'){const key=ns.type+ns.name+Math.round((ns.d+e.s)/10);const L=AU.lastNav[key]||(AU.lastNav[key]={});const act=ns.type==='arrive'?'arrive at your destination':`${/uturn/.test(ns.mod||'')?'make a U-turn':ns.type==='roundabout'||ns.type==='rotary'?'enter the roundabout':'turn '+(ns.mod||'').replace('slight ','slight ')}${ns.name?' onto '+ns.name.replace(/\bSt\b/,'Street').replace(/\bAve\b/,'Avenue'):''}`;
     const fire=(k,txt)=>{if(!L[k]){L[k]=1;say(txt)}};if(ns.d<1700&&ns.d>1200&&e.v>18)fire('1mi',`In one mile, ${act}.`);if(ns.d<500&&ns.d>300)fire('q',`In a quarter mile, ${act}.`);if(ns.d<130&&ns.d>60&&ns.type!=='arrive')fire('400',`In 400 feet, ${act}.`);if(ns.d<30)fire('now',ns.type==='arrive'?'You have arrived.':act.charAt(0).toUpperCase()+act.slice(1)+' now.')}
@@ -10838,7 +10870,7 @@ void main(){vec3 d=normalize(vd);float h=max(d.y,0.);vec3 c=mix(hor,top,pow(h,.4
  function pauseMenu(){const G=game;if(!G||!G.route){a11yCard();return}const was=G.paused;G.paused=true;const d=card(`<div style="text-align:center"><b style="font-size:20px">⏸ ${tr('Paused')}</b><div style="opacity:.7;font-size:12px;margin:4px 0 12px">${G.spec.name} · ${G.A.short} → ${G.B.short} · ${fmtDist(G.ego.s)} of ${fmtDist(G.route.total)}</div></div>`+[['pmR','▶ '+tr('Resume')],['pmK','⌨️ '+tr('Controls')],['pmF','⚙️ '+tr('Features')],['pmA','♿ '+tr('Accessibility & language')],['pmS','💾 '+tr('Save trip')],['pmN','↺ '+tr('New ride')]].map(([id,t])=>`<button id="${id}" style="display:block;width:100%;margin:6px 0;padding:10px;border-radius:10px;font:600 14px system-ui">${t}</button>`).join(''),'pmBox');
   if(!d){G.paused=U.wasPaused||false;return}U.wasPaused=was;const close=()=>{d.remove();G.paused=U.wasPaused};d.querySelector('#pmR').onclick=close;d.querySelector('#pmK').onclick=()=>{close();shortcuts()};d.querySelector('#pmF').onclick=()=>{close();document.getElementById('setBtn')&&document.getElementById('setBtn').click()};d.querySelector('#pmA').onclick=()=>{close();a11yCard()};d.querySelector('#pmS').onclick=()=>{saveTrip(true);close()};d.querySelector('#pmN').onclick=()=>{saveTrip();location.reload()}}
  /* ---------- 88 save & resume ---------- */
- function saveTrip(msg){const G=game;if(!G||!G.route||G.arrived)return;const pick=o=>({label:o.label,short:o.short,lat:o.lat,lon:o.lon});UIX.save('savedTrip',{A:pick(G.A),B:pick(G.B),car:G.spec.id,color:G.color,s:G.ego.s,total:G.route.total,simTime:G.simTime,t0:G.t0,soc:G.soc,odo:G.odo,at:Date.now()});if(msg)MODES.toast('💾 Trip saved – resume it from the start screen',2500)}
+ window.saveTripNow=saveTrip;function saveTrip(msg){const G=game;if(!G||!G.route||G.arrived)return;const pick=o=>({label:o.label,short:o.short,lat:o.lat,lon:o.lon});UIX.save('savedTrip',{A:pick(G.A),B:pick(G.B),car:G.spec.id,color:G.color,s:G.ego.s,total:G.route.total,simTime:G.simTime,t0:G.t0,soc:G.soc,odo:G.odo,at:Date.now()});if(msg)MODES.toast('💾 Trip saved – resume it from the start screen',2500)}
  const SV=UIX.load('savedTrip',null);if(SV&&SV.s>200&&SV.s<SV.total-200){const b=document.createElement('button');b.id='resumeBtn';b.textContent=`⏯ Resume trip: ${SV.A.short} → ${SV.B.short} (${Math.round(SV.s/SV.total*100)} % done)`;b.style.cssText='width:100%;margin:6px 0;padding:9px;border-radius:9px;border:1px solid #35d0ff;background:#10283a;color:#cfefff;cursor:pointer;font-weight:600';document.getElementById('go').before(b);
   b.onclick=()=>{addrA=SV.A;addrB=SV.B;document.getElementById('aStart').value=SV.A.label;document.getElementById('aEnd').value=SV.B.label;checkGo();const c=CARS.find(c=>c.id===SV.car);if(c){selCar=c;selColor=SV.color||c.colors[0][1]}U.resume=SV;document.getElementById('go').click()}}
  function applyResume(){const R=U.resume,G=game;if(!R)return;U.resume=null;const pr=projectOnRoute(G.route,R.A.lat,R.A.lon);const e=G.ego;const target=Math.min(G.route.total-100,R.s*(G.route.total/R.total));e.s=target;e.v=0;e.off=undefined;G.simTime=R.simTime;G.t0=R.t0;G.soc=R.soc;G.energy=capJ(ES())*R.soc;G.odo=R.odo||0;MODES.toast(`⏯ Resumed at ${fmtDist(target)} of ${fmtDist(G.route.total)}`,3500)}
@@ -13386,8 +13418,9 @@ float PCSSsun(sampler2D sm,vec4 sc){float z=sc.z;float bs=0.,bn=0.;
        draw: upload it here, and log the state so the cause can be traced */
     try{const idx=ro.getIndex();if(idx&&!this.get(idx).buffer){const g=ro.geometry,wf=!!(ro.material&&ro.material.wireframe);this.renderer._attributes.update(idx,2);BB.indexHeal=(BB.indexHeal||0)+1;
      window.GPULOG&&GPULOG.log('indexHeal','geo'+g.id,g.type,idx===g.index?'geoIndex':'otherIndex',wf?'wireframe':'',idx.array&&idx.array.constructor.name,idx.count,'v'+idx.version,'geoInit:'+!!(this.renderer._geometries&&this.renderer._geometries.get(g).initialized),'healed:'+!!this.get(idx).buffer)}}catch(x){window.GPULOG&&GPULOG.log('indexHealFail',String(x).slice(0,80))}
-    try{return DR.call(this,ro,info)}catch(e){ /* log what failed to draw (e.g. a geometry disposed while still in the scene), then rethrow */
-    try{const o=ro.object,g=ro.geometry;let p=o,path=[];while(p&&path.length<6){path.push((p.name||p.type)+(p.userData&&p.userData.merged?'[merged]':'')+(p.isPlainPool?'[pool]':'')+(p.userData&&p.userData.bakedTrees?'[trees]':''));p=p.parent}window.GPULOG&&GPULOG.log('drawError',String(e).slice(0,80),o.type,ro.material&&ro.material.type,path.join('<'),'geo'+g.id,'objgeo'+(o.geometry&&o.geometry.id),o.parent?'attached':'DETACHED')}catch(x){}throw e}}}
+    try{return DR.call(this,ro,info)}catch(e){ /* log what failed to draw (e.g. a geometry disposed while still in the scene) */
+    try{const o=ro.object,g=ro.geometry;let p=o,path=[];while(p&&path.length<6){path.push((p.name||p.type)+(p.userData&&p.userData.merged?'[merged]':'')+(p.isPlainPool?'[pool]':'')+(p.userData&&p.userData.bakedTrees?'[trees]':''));p=p.parent}window.GPULOG&&GPULOG.log('drawError',String(e).slice(0,80),o.type,ro.material&&ro.material.type,path.join('<'),'geo'+g.id,'objgeo'+(o.geometry&&o.geometry.id),o.parent?'attached':'DETACHED')}catch(x){}
+    const o=ro.object;BB.drawErr=(BB.drawErr||0)+1;window.GPUERR=String(e);if(o){o.__drawErr=(o.__drawErr||0)+1;if(o.__drawErr===3){o.visible=false;console.warn('[Autodrive] hid an object that cannot be drawn:',o.name||o.type,e)}}}}} /* one object that cannot be drawn is left out (hidden after 3 tries); rethrowing threw away the whole frame, every frame */
   if(!BB.thook&&this._textures&&this._textures.updateTexture){BB.thook=true;const TX=this._textures,UT=TX.updateTexture;BB.texMs=0;
    TX.updateTexture=function(t){const t0=performance.now();try{return UT.apply(this,arguments)}finally{const d=performance.now()-t0;BB.texMs+=d;if(d>2&&window.GPULOG)GPULOG.log('texUpload',Math.round(d),t&&t.image&&(t.image.width+'x'+t.image.height),t&&t.name||'',t&&t.generateMipmaps?'mips':'')}}}
   if(!BB.tdefer&&this.backend&&this.backend.updateTexture){BB.tdefer=true;const BE=this.backend,BUT=BE.updateTexture;BB.texDeferred=0;let tf=-1,tms=0;
@@ -13416,7 +13449,7 @@ float PCSSsun(sampler2D sm,vec4 sc){float z=sc.z;float bs=0.,bn=0.;
     just re-uploads them; WebGPU destroys the GPU texture, every bind group still pointing at it fails, and one failing
     draw rejects the whole frame – the main view froze on its last good frame for the rest of the drive. Under WebGPU a
     texture still used by anything in the scene is not disposed; it is retried every 5 s until nothing uses it. */
- if(window.__GPU&&THREE.Texture&&!THREE.Texture.prototype.__safeDispose){const P=THREE.Texture.prototype,D=P.dispose;P.__safeDispose=true;let used=null,ut=0;const pend=new Set();BB.texKept=0;
+ if(window.__GPU&&THREE.Texture&&!THREE.Texture.prototype.__safeDispose){const P=THREE.Texture.prototype,D=P.dispose;P.__safeDispose=true;BB.texDispose=D;let used=null,ut=0;const pend=new Set();BB.texKept=0;
   const inUse=()=>{const now=performance.now();if(used&&now-ut<250)return used;used=new Set();ut=now;const add=m=>{for(const k in m){const v=m[k];if(v&&v.isTexture)used.add(v)}if(m.uniforms)for(const k in m.uniforms){const v=m.uniforms[k]&&m.uniforms[k].value;if(v&&v.isTexture)used.add(v)}};
    if(typeof scene!=='undefined')scene.traverse(o=>{if(o.material)for(const m of (Array.isArray(o.material)?o.material:[o.material]))if(m)add(m)});return used};
   P.dispose=function(){if(typeof scene!=='undefined'&&inUse().has(this)){BB.texKept++;pend.add(this);return}return D.call(this)};
@@ -13428,6 +13461,7 @@ float PCSSsun(sampler2D sm,vec4 sc){float z=sc.z;float bs=0.,bn=0.;
     disposed (some objects are detached between frames and re-added just to draw, so 'detached' alone is not enough) (that removes the listener, bindings, node data and cache entry; re-adding the object just recreates one). */
  if((()=>{try{return localStorage.getItem('roSweep')!=='0'}catch(e){return true}})()){const LIVE=new Set();let hooked=null;const hook=()=>{const O=renderer._objects;if(!O||!O.createRenderObject||hooked===O)return;hooked=O;const CRO=O.createRenderObject,GET=O.get;O.get=function(a,b,c,d,e,f,g,h){const r=GET.call(this,a,b,c,d,e,f,g,h);if(r)r.__t=performance.now();return r}; /* no `arguments` object: called once per draw */BB.roFreed=BB.roFreed||0;
   O.createRenderObject=function(){const r=CRO.apply(this,arguments);LIVE.add(r);const d=r.onDispose;r.onDispose=function(){LIVE.delete(r);return d.apply(this,arguments)};return r}};hook();
+  BB.renderObjects=LIVE;
   const attached=o=>{for(let p=o;p;p=p.parent)if(p.isScene)return true;return false};
   setInterval(()=>{hook();const now=performance.now();for(const r of LIVE){if(now-(r.__t||0)<10000)continue;const o=r.object;if(!o||!attached(o)){try{r.dispose()}catch(e){LIVE.delete(r)}BB.roFreed++}}BB.roLive=LIVE.size},2000)}
  /* newer three.js measures light in physical units: the same intensity numbers come out about π times dimmer than
@@ -13464,6 +13498,12 @@ float PCSSsun(sampler2D sm,vec4 sc){float z=sc.z;float bs=0.,bn=0.;
   renderer.render=function(sc,cam){if(!idleRun&&typeof FPSCAP!=='undefined'&&FPSCAP.hz&&performance.now()-BB.idleSeen<200&& /* only while idle refreshes really happen: with none, deferred views waited 100 ms each (perception ran at ~8 fps) */typeof cvCam!=='undefined'&&cam===cvCam&&this.getRenderTarget()){const now=performance.now();if(pend&&now-pend.t>100){pend=null;BB.cvInline=(BB.cvInline||0)+1;return R2.apply(this,arguments)} /* no idle refresh came (running below the cap): draw it now */pend={sc,cam,rt:this.getRenderTarget(),t:pend?pend.t:now};BB.cvDeferred++;return}return R2.apply(this,arguments)};
   BB.idleSeen=-1e9;const idle=()=>{BB.idleSeen=performance.now();if(!pend)return;const p=pend;pend=null;const prev=renderer.getRenderTarget();renderer.setRenderTarget(p.rt);idleRun=true;try{R2.call(renderer,p.sc,p.cam)}finally{idleRun=false;renderer.setRenderTarget(prev)}};
   const hook=()=>{if(typeof FPSCAP!=='undefined'){FPSCAP.idle=idle;return true}return false};if(!hook()){const iv=setInterval(()=>{if(hook())clearInterval(iv)},200)}}
+ /* self-repair: when the GPU rejects frame after frame (a destroyed texture or buffer still referenced by something on screen), the picture
+    would stay on its last good frame for good. Release every GPU copy the scene uses; three.js uploads them again from the originals. */
+ BB.heal=function(){const tex=new Set(),geo=new Set(),D=BB.texDispose||THREE.Texture.prototype.dispose;scene.traverse(o=>{if(o.geometry)geo.add(o.geometry);if(o.material)for(const m of (Array.isArray(o.material)?o.material:[o.material])){if(!m)continue;for(const k in m){const v=m[k];if(v&&v.isTexture&&!v.isRenderTargetTexture&&!v.isDepthTexture)tex.add(v)}if(m.uniforms)for(const k in m.uniforms){const v=m.uniforms[k]&&m.uniforms[k].value;if(v&&v.isTexture&&!v.isRenderTargetTexture&&!v.isDepthTexture)tex.add(v)}}});
+  if(BB.renderObjects)for(const r of [...BB.renderObjects])try{r.dispose()}catch(e){}
+  for(const g of geo)try{g.dispose()}catch(e){}for(const t of tex)try{D.call(t);t.needsUpdate=true}catch(e){}
+  BB.heals=(BB.heals||0)+1};
  /* start-of-trip warm-up (called while the loading screen is still up): every material around the start is compiled
     now, with no per-frame budget, while the camera turns a quarter turn per frame so all four directions get drawn.
     Finishes once no build has happened for 400 ms (at most 2 s). */
@@ -13568,7 +13608,7 @@ float PCSSsun(sampler2D sm,vec4 sc){float z=sc.z;float bs=0.,bn=0.;
  const L=THREE.TSL;
  const {Fn,uniform,float,vec2,vec3,vec4,uv,pass,renderOutput,mix,smoothstep,step,max,min,clamp,dot,length,exp,pow,sin,cos,fract,floor,abs,normalize,
   positionLocal,positionWorld,normalWorld,normalView,materialColor,materialRoughness,materialEmissive,transformNormalToView,instancedDynamicBufferAttribute,
-  mx_fractal_noise_float,perspectiveDepthToViewZ,cameraNear,cameraFar,time,select,Loop}=L;
+  perspectiveDepthToViewZ,cameraNear,cameraFar,time,select,Loop}=L;
  const GA=window.__GPUADD||{};
  const S=()=>window.GFXPLUS?GFXPLUS.S:{on:1};
  const ON=()=>!window.GFXPLUS||GFXPLUS.S.on&&!GFXPLUS.ab;
@@ -13585,6 +13625,17 @@ float PCSSsun(sampler2D sm,vec4 sc){float z=sc.z;float bs=0.,bn=0.;
  /* ---------- sky dome ---------- */
  const SK={top:uniform(new THREE.Color()),hor:uniform(new THREE.Color()),sunDir:uniform(new THREE.Vector3(0,1,0)),sunCol:uniform(new THREE.Color(1,.95,.8)),
   cCov:uniform(0.35),cT:uniform(0),cWind:uniform(new THREE.Vector2(1,0)),cOn:uniform(1)};
+ /* cloud noise baked once: 4 octaves of gradient noise on a 512² tile, 8 noise units wide (one tile covers the whole visible deck).
+    Computed live (mx_fractal_noise_float, six times per pixel) it was 24 noise evaluations with 192 hashes for every sky pixel of every
+    frame, and the first frame of a ride stood still while the driver digested that shader. */
+ function cloudNoise(){const N=512,P=8,out=new Uint16Array(N*N),acc=new Float32Array(N*N);let sd=20230;const rnd=()=>(sd=(sd*16807)%2147483647)/2147483647;
+  for(let o=0,amp=1,n=P;o<4;o++,amp*=0.5,n*=2){const h=new Uint8Array(n*n);for(let i=0;i<h.length;i++)h[i]=rnd()*16;const c=N/n; /* cell size in texels */
+   const g=(k,x,y)=>{const u=k<8?x:y,v=k<4?y:k===12||k===14?x:0;return(k&1?-u:u)+(k&2?-v:v)};
+   for(let j=0;j<N;j++){const y=(j+0.5)/c,y0=y|0,fy=y-y0,wy=fy*fy*fy*(fy*(fy*6-15)+10),r0=y0*n,r1=((y0+1)%n)*n;
+    for(let i=0;i<N;i++){const x=(i+0.5)/c,x0=x|0,fx=x-x0,wx=fx*fx*fx*(fx*(fx*6-15)+10),x1=(x0+1)%n;
+     const a=g(h[r0+x0],fx,fy),b=g(h[r0+x1],fx-1,fy),d=g(h[r1+x0],fx,fy-1),e=g(h[r1+x1],fx-1,fy-1);acc[j*N+i]+=amp*0.982*(a+(b-a)*wx+(d-a+(a-b-d+e)*wx)*wy)}}}
+  for(let i=0;i<out.length;i++)out[i]=THREE.DataUtils.toHalfFloat(acc[i]*0.5+0.5);
+  const t=new THREE.DataTexture(out,N,N,THREE.RedFormat,THREE.HalfFloatType);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.minFilter=t.magFilter=THREE.LinearFilter;t.generateMipmaps=false;t.needsUpdate=true;return t}
  function skyNode(){
   const d=normalize(positionLocal),mu=max(dot(d,SK.sunDir),0);
   let c=mix(SK.hor,SK.top,pow(max(d.y,0),0.45));
@@ -13596,7 +13647,7 @@ float PCSSsun(sampler2D sm,vec4 sc){float z=sc.z;float bs=0.,bn=0.;
   c=mix(c,c.add(vec3(0.06,0.06,0.07).mul(day)),smoothstep(0.12,0,d.y).mul(smoothstep(-0.05,0,d.y)));
   /* three cloud decks, lit toward the sun */
   const sunc=SK.sunCol.mul(day.mul(0.6).add(0.6)).add(0.05),amb=mix(vec3(0.08,0.09,0.12),vec3(0.62,0.68,0.78),day);
-  const cf=q=>mx_fractal_noise_float(vec3(q.x,q.y,0),4,2.0,0.5,1.0).mul(0.5).add(0.5);
+  const nt=cloudNoise(),cf=q=>L.texture(nt,q.div(8)).level(0).x;
   let T=float(1),Lc=vec3(0,0,0);const dy=max(d.y,0.015),cov=float(1).sub(SK.cCov);
   for(let i=0;i<3;i++){const p=d.mul(float(1700+i*700).div(dy));const q=p.xz.div(2600).add(SK.cWind.mul(SK.cT).mul(0.004)).add(i*3.7);
    const den=max(cf(q).sub(cov),0).mul(1.3-i*0.3),sh=max(cf(q.add(SK.sunDir.xz.mul(0.12))).sub(cov),0),lit=exp(sh.mul(-3.5));
